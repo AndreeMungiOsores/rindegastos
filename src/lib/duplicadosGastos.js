@@ -10,14 +10,15 @@
  * No se usa "mismo colaborador + monto + fecha" porque da falsos positivos (varios estacionamientos de S/ 12 el mismo día).
  */
 
-const FOLD = { '8': 'B', '0': 'O', '1': 'I', '5': 'S' };
+// Confusiones típicas de escaneo entre letras y números parecidos (se unifican para comparar)
+const FOLD = { '8': 'B', '0': 'O', 'D': 'O', 'Q': 'O', '1': 'I', 'L': 'I', '5': 'S', '2': 'Z', '6': 'G' };
 
 /** Número de comprobante normalizado para comparar (sin separadores y con las confusiones de escaneo unificadas). */
 export function normalizarComprobante(numero) {
   return String(numero || '')
     .toUpperCase()
     .replace(/[^A-Z0-9]/g, '')
-    .replace(/[8015]/g, (c) => FOLD[c]);
+    .replace(/[80DQ1L526]/g, (c) => FOLD[c]);
 }
 
 /** Clave de comparación de un gasto, o null si no tiene RUC y número de comprobante. */
@@ -52,12 +53,14 @@ export function buildDuplicateIndex(items) {
 }
 
 /** Texto de ayuda para la pastilla: con quién se repite. */
-export function describirDuplicados(otros) {
+export function describirDuplicados(otros, monto) {
   if (!otros || otros.length === 0) return '';
   const fmt = (o) => {
     const d = String(o.cr168_fechadelgasto || o.createdon || '').slice(0, 10).split('-').reverse().join('/');
     const estado = o.cr168_estado === 553050001 ? 'desembolsado' : 'pendiente';
-    return `${o.cr168_vendedor || 'Sin vendedor'} · ${o.cr168_numerodecomprobante || 'S/N'} · S/ ${Number(o.cr168_montototalincluyendoigv || 0).toFixed(2)} · ${d} · ${estado}`;
+    const m = Number(o.cr168_montototalincluyendoigv || 0);
+    const mismoMonto = monto != null && Math.abs(m - Number(monto)) <= 0.01;
+    return `${o.cr168_vendedor || 'Sin vendedor'} · ${o.cr168_numerodecomprobante || 'S/N'} · S/ ${m.toFixed(2)} (${mismoMonto ? 'mismo monto' : 'monto distinto'}) · ${d} · ${estado}`;
   };
   return `Mismo RUC y mismo comprobante que: ${otros.map(fmt).join(' | ')}. Verifica antes de aprobar o desembolsar para no pagar dos veces.`;
 }

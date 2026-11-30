@@ -136,11 +136,11 @@ function DocumentKindPill({ kind, fontSize = '0.68rem' }) {
 }
 
 /** Pastilla pequeña: el mismo comprobante (mismo RUC y número) aparece en otro gasto de rendición */
-function DuplicatePill({ others, fontSize = '0.62rem' }) {
+function DuplicatePill({ others, amount, fontSize = '0.62rem' }) {
   if (!others || others.length === 0) return null;
   return (
     <span
-      title={describirDuplicados(others)}
+      title={describirDuplicados(others, amount)}
       style={{
         display: 'inline-block',
         width: 'fit-content',
@@ -5460,7 +5460,7 @@ export default function AdminDashboard({ onLogout }) {
                                       <code style={{ background: '#f1f5f9', border: '1px solid #cbd5e1', padding: '0.2rem 0.4rem', borderRadius: '4px', color: '#334155' }}>
                                         {item.cr168_numerodecomprobante || 'S/N'}
                                       </code>
-                                      <DuplicatePill others={duplicateIndex.get(item.cr168_reportedegastosid)} />
+                                      <DuplicatePill others={duplicateIndex.get(item.cr168_reportedegastosid)} amount={item.cr168_montototalincluyendoigv} />
                                     </div>
                                   </td>
                                   <td onClick={() => setActiveExpense({ ...item })} style={{ fontWeight: '600' }}>
@@ -5715,7 +5715,7 @@ export default function AdminDashboard({ onLogout }) {
                           <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
                             <span className="info-value">{activeExpense.cr168_numerodecomprobante || 'S/D'}</span>
                             <DocumentKindPill kind={getExpenseDocumentKind(activeExpense)} fontSize="0.72rem" />
-                            <DuplicatePill others={duplicateIndex.get(activeExpense.cr168_reportedegastosid)} fontSize="0.72rem" />
+                            <DuplicatePill others={duplicateIndex.get(activeExpense.cr168_reportedegastosid)} amount={activeExpense.cr168_montototalincluyendoigv} fontSize="0.72rem" />
                           </div>
                         </div>
                         <div className="info-row">
