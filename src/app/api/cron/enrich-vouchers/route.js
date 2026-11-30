@@ -2,6 +2,8 @@ export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 import { NextResponse } from 'next/server';
 import axios from 'axios';
+import crypto from 'crypto';
+import { beneficiarioCoincide } from '../../../../lib/voucherMatch.js';
 import { getAccessToken } from '../../../../lib/tokenManager.js';
 import { updateExpense } from '../../../../lib/dataverseClient.js';
 import { extractVoucherMetadata } from '../../../../lib/kimiClient.js';
@@ -124,26 +126,33 @@ async function handleEnrichVouchers(request) {
 
     // Procesar hasta 5 comprobantes por invocación
     const batchToProcess = pending.slice(0, targetId ? 1 : 5);
-    const voucherCache = new Map();
+    // Se identifica el voucher por el CONTENIDO del archivo, no por su nombre: los PDF del banco se llaman igual
+    // ("_BBVA__consulta_de_operaciones__7_.pdf") aunque sean operaciones distintas de personas distintas.
+    const voucherCache = new Map(); // huella del archivo -> metadatos leídos
+    const procesados = new Set();   // gastos ya actualizados como "hermanos" en esta corrida
+    const huellaDe = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
     const exitosos = [];
     const omitidos = [];
+    const revisar = []; // vouchers cuyo beneficiario no coincide con el colaborador del gasto
     const errores = [];
 
     for (const item of batchToProcess) {
       const id = item.cr168_reportedegastosid;
       const vName = item.cr168_voucher_desembolso_name;
+      if (procesados.has(id)) continue;
 
       console.log(`[EnrichVouchersCron] Procesando gasto ${id} | Vendedor: ${item.cr168_vendedor} | Voucher: ${vName}`);
 
       try {
+        const buffer = await downloadVoucher(id, token);
+        const huella = huellaDe(buffer);
         let extracted;
-        if (voucherCache.has(vName)) {
-          console.log(`[EnrichVouchersCron] ⚡ Reutilizando caché de voucher para "${vName}"`);
-          extracted = voucherCache.get(vName);
+        if (voucherCache.has(huella)) {
+          console.log(`[EnrichVouchersCron] ⚡ Reutilizando lectura de un voucher idéntico ("${vName}")`);
+          extracted = voucherCache.get(huella);
         } else {
-          const buffer = await downloadVoucher(id, token);
           extracted = await extractVoucherMetadata(buffer, vName);
-          voucherCache.set(vName, extracted);
+          voucherCache.set(huella, extracted);
         }
 
         const rawId = extracted?.id_desembolso;
@@ -152,6 +161,10 @@ async function handleEnrichVouchers(request) {
         if (isInvalid) {
           console.warn(`[EnrichVouchersCron] ⚠️ Sin ID de operación válido en ${vName}. Banco: ${extracted?.banco}`);
           omitidos.push({ id, voucher: vName, banco: extracted?.banco });
+        } else if (!beneficiarioCoincide(item.cr168_vendedor, extracted?.beneficiario).coincide) {
+          // El voucher es de otra persona: no se escribe el N° (finanzas lo revisa o lo ingresa a mano).
+          console.warn(`[EnrichVouchersCron] ⚠️ El beneficiario del voucher "${extracted.beneficiario}" no coincide con "${item.cr168_vendedor}"; no se escribe la operación ${rawId}.`);
+          revisar.push({ id, voucher: vName, vendedor: item.cr168_vendedor, beneficiario: extracted.beneficiario, id_desembolso: String(rawId).trim() });
         } else {
           const idDesembolsoFinal = String(rawId).trim();
           console.log(`[EnrichVouchersCron] ✅ Banco: ${extracted.banco} | ID: ${idDesembolsoFinal} (${extracted.campo_origen})`);
@@ -159,11 +172,23 @@ async function handleEnrichVouchers(request) {
           await updateExpense(id, { cr168_id_desembolso: idDesembolsoFinal });
           exitosos.push({ id, voucher: vName, banco: extracted.banco, id_desembolso: idDesembolsoFinal });
 
-          // Si otros registros en el mismo lote comparten el mismo voucher, actualizarlos de inmediato
+          // Si otros gastos pendientes tienen exactamente el mismo archivo (mismo nombre Y mismo contenido), se actualizan de inmediato.
+          // Con el mismo nombre pero otro contenido es otra operación: se deja para que se lea por separado.
           const siblings = pending.filter(p => p.cr168_reportedegastosid !== id && p.cr168_voucher_desembolso_name === vName);
           for (const sib of siblings) {
             try {
+              const sibBuffer = await downloadVoucher(sib.cr168_reportedegastosid, token);
+              if (huellaDe(sibBuffer) !== huella) {
+                console.log(`[EnrichVouchersCron] Gasto ${sib.cr168_reportedegastosid} tiene un voucher con el mismo nombre pero distinto contenido; se procesa aparte.`);
+                continue;
+              }
+              if (!beneficiarioCoincide(sib.cr168_vendedor, extracted?.beneficiario).coincide) {
+                console.warn(`[EnrichVouchersCron] ⚠️ Gasto ${sib.cr168_reportedegastosid} (${sib.cr168_vendedor}) comparte el archivo pero el beneficiario es "${extracted.beneficiario}"; no se escribe.`);
+                revisar.push({ id: sib.cr168_reportedegastosid, voucher: vName, vendedor: sib.cr168_vendedor, beneficiario: extracted.beneficiario, id_desembolso: idDesembolsoFinal });
+                continue;
+              }
               await updateExpense(sib.cr168_reportedegastosid, { cr168_id_desembolso: idDesembolsoFinal });
+              procesados.add(sib.cr168_reportedegastosid);
               exitosos.push({ id: sib.cr168_reportedegastosid, voucher: vName, banco: extracted.banco, id_desembolso: idDesembolsoFinal, parent: id });
               console.log(`[EnrichVouchersCron] ⚡ Gasto hermano ${sib.cr168_reportedegastosid} actualizado automáticamente con el mismo ID.`);
             } catch (sibErr) {
@@ -181,11 +206,13 @@ async function handleEnrichVouchers(request) {
       success: true,
       processedCount: exitosos.length,
       skippedCount: omitidos.length,
+      reviewCount: revisar.length,
       errorCount: errores.length,
       hasMore: pending.length > batchToProcess.length,
       remainingCount: Math.max(0, pending.length - batchToProcess.length),
       exitosos,
       omitidos,
+      revisar,
       errores,
       executionTimeMs: Date.now() - startTime
     });
