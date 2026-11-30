@@ -5,6 +5,7 @@ import { getVendorArea } from '../lib/vendorAreaMatcher.js';
 import { parseProviderMetadataTag, getExpenseDocumentKind, getDocumentKindLabel, buildCreditNoteLinks } from '../lib/providerMetadata.js';
 import { getAmountAlert } from '../lib/iaAmountAlert.js';
 import { buildLoanSlots, splitEqualCents, validateCustomAmounts, toCents } from '../lib/loanSchedule.js';
+import { buildDuplicateIndex, describirDuplicados } from '../lib/duplicadosGastos.js';
 import { formatMarca, formatTipoGasto } from '../lib/dataverseChoiceResolver.js';
 import CabifyMobilityModule from './components/CabifyMobilityModule';
 import CxcModule from './components/CxcModule';
@@ -130,6 +131,31 @@ function DocumentKindPill({ kind, fontSize = '0.68rem' }) {
       }}
     >
       {label}
+    </span>
+  );
+}
+
+/** Pastilla pequeña: el mismo comprobante (mismo RUC y número) aparece en otro gasto de rendición */
+function DuplicatePill({ others, fontSize = '0.62rem' }) {
+  if (!others || others.length === 0) return null;
+  return (
+    <span
+      title={describirDuplicados(others)}
+      style={{
+        display: 'inline-block',
+        width: 'fit-content',
+        fontSize,
+        fontWeight: 600,
+        lineHeight: 1.3,
+        padding: '0.05rem 0.4rem',
+        borderRadius: '9999px',
+        whiteSpace: 'nowrap',
+        backgroundColor: '#fffbeb',
+        color: '#b45309',
+        border: '1px solid #fcd34d'
+      }}
+    >
+      ⚠ Posible duplicado
     </span>
   );
 }
@@ -919,6 +945,9 @@ export default function AdminDashboard({ onLogout }) {
   const rendicionExpenses = useMemo(() => {
     return expenses.filter(e => !(e.cr168_detalle || '').startsWith('[Factura Correo]'));
   }, [expenses]);
+
+  // Gastos de rendición que parecen el mismo comprobante (mismo RUC y número, tolerando 8/B, 0/O...): id → los otros gastos
+  const duplicateIndex = useMemo(() => buildDuplicateIndex(rendicionExpenses), [rendicionExpenses]);
 
   const buzonExpenses = useMemo(() => {
     const raw = expenses.filter(e => (e.cr168_detalle || '').startsWith('[Factura Correo]'));
@@ -5427,9 +5456,12 @@ export default function AdminDashboard({ onLogout }) {
                                     )}
                                   </td>
                                   <td onClick={() => setActiveExpense({ ...item })}>
-                                    <code style={{ background: '#f1f5f9', border: '1px solid #cbd5e1', padding: '0.2rem 0.4rem', borderRadius: '4px', color: '#334155' }}>
-                                      {item.cr168_numerodecomprobante || 'S/N'}
-                                    </code>
+                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem', alignItems: 'flex-start' }}>
+                                      <code style={{ background: '#f1f5f9', border: '1px solid #cbd5e1', padding: '0.2rem 0.4rem', borderRadius: '4px', color: '#334155' }}>
+                                        {item.cr168_numerodecomprobante || 'S/N'}
+                                      </code>
+                                      <DuplicatePill others={duplicateIndex.get(item.cr168_reportedegastosid)} />
+                                    </div>
                                   </td>
                                   <td onClick={() => setActiveExpense({ ...item })} style={{ fontWeight: '600' }}>
                                     <div style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem', alignItems: 'flex-start' }}>
@@ -5683,6 +5715,7 @@ export default function AdminDashboard({ onLogout }) {
                           <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
                             <span className="info-value">{activeExpense.cr168_numerodecomprobante || 'S/D'}</span>
                             <DocumentKindPill kind={getExpenseDocumentKind(activeExpense)} fontSize="0.72rem" />
+                            <DuplicatePill others={duplicateIndex.get(activeExpense.cr168_reportedegastosid)} fontSize="0.72rem" />
                           </div>
                         </div>
                         <div className="info-row">
