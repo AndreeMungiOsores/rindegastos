@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { getAccessToken } from './tokenManager.js';
+import { esNombreDeGuiaRemision, esXmlDeGuiaRemision } from './guiaRemision.js';
 
 const GRAPH_BASE_URL = 'https://graph.microsoft.com/v1.0';
 const DEFAULT_SHARED_MAILBOX = 'proveedores.pe@blisscorp.lat';
@@ -61,6 +62,12 @@ export async function fetchUnreadInvoiceEmails({ includeRead = true, lookbackDay
 
         if (!contentBytes) continue;
 
+        // Guías de remisión: no son gastos, se ignoran aunque vengan en el mismo correo que la factura
+        if (esNombreDeGuiaRemision(attName) || ((lowerName.endsWith('.xml') || contentType.includes('xml')) && esXmlDeGuiaRemision(attName, contentBytes.toString('utf-8')))) {
+          console.log(`[GraphMailReader] Guía de remisión ignorada: "${attName}" (correo "${msg.subject}")`);
+          continue;
+        }
+
         if (lowerName.endsWith('.pdf') || contentType.includes('pdf')) {
           pdfFiles.push({
             name: attName,
@@ -81,6 +88,7 @@ export async function fetchUnreadInvoiceEmails({ includeRead = true, lookbackDay
             for (const [relativePath, zipEntry] of Object.entries(zip.files)) {
               if (zipEntry.dir) continue;
               const entryLower = relativePath.toLowerCase();
+              if (esNombreDeGuiaRemision(relativePath.split('/').pop())) continue; // guía de remisión dentro del ZIP
               if (entryLower.endsWith('.xml')) {
                 const entryBuffer = await zipEntry.async('nodebuffer');
                 xmlFiles.push({

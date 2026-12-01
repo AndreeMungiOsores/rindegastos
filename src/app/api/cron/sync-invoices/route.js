@@ -300,6 +300,8 @@ async function handleInvoiceSync() {
         // Si al leer el comprobante resulta ser el mismo que otro ya registrado (ej. el correo trae la factura y su recibo),
         // el registro recién creado se descarta y se conserva el que ya existía.
         let duplicateOf = null;
+        // Guía de remisión que no se reconoció por el nombre del archivo: la IA la detecta por su título y se descarta.
+        let esGuia = false;
 
         // Enriquecimiento automático: primero XML si existe (100% exacto), luego Kimi AI para PDF
         if (item.xmlContent || (item.pdfBuffer && item.pdfBuffer.length > 0)) {
@@ -313,6 +315,11 @@ async function handleInvoiceSync() {
             if (!invoiceData || !invoiceData.total_factura) {
               console.log(`[InvoiceCronSync] Ejecutando análisis tributario y detracciones con Kimi AI para "${item.pdfFileName}"...`);
               invoiceData = await extractInvoiceFromBuffer(item.pdfBuffer, item.pdfFileName);
+            }
+
+            if (invoiceData?.tipo_documento === 'GUIA_REMISION') {
+              esGuia = true;
+              throw new Error('GUIA_REMISION');
             }
 
             const spotTag = formatProviderMetadataTag(invoiceData);
@@ -375,7 +382,18 @@ async function handleInvoiceSync() {
               console.log(`[InvoiceCronSync] Factura ${expenseId} enriquecida exitosamente con Kimi AI/XML.`);
             }
           } catch (aiErr) {
-            console.warn(`[InvoiceCronSync] No se pudo auto-enriquecer con Kimi AI (se mantiene registro base):`, aiErr.message);
+            if (!esGuia) console.warn(`[InvoiceCronSync] No se pudo auto-enriquecer con Kimi AI (se mantiene registro base):`, aiErr.message);
+          }
+        }
+
+        if (esGuia) {
+          try {
+            await deleteExpense(expenseId);
+            console.log(`[InvoiceCronSync] "${item.pdfFileName}" es una guía de remisión: se ignoró y se descartó el registro ${expenseId}.`);
+            skippedInvoices.push({ subject: item.subject, reason: `Guía de remisión ignorada (${item.pdfFileName})` });
+            continue;
+          } catch (delErr) {
+            console.warn(`[InvoiceCronSync] No se pudo eliminar el registro de la guía ${expenseId}:`, delErr.message);
           }
         }
 
