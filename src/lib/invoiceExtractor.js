@@ -17,13 +17,14 @@ Reglas estrictas:
 5. numero_comprobante: serie y número (ej. "FE01-00000079", "F001-1234", "E08010D7ZC").
 6. tipo_comprobante: "Factura Electrónica", "Factura", "Invoice", "Nota de Crédito Electrónica" o "Nota de Débito Electrónica".
    - tipo_documento: "FACTURA", "BOLETA", "NOTA_CREDITO", "NOTA_DEBITO" o "GUIA_REMISION". Es GUIA_REMISION si el documento se titula "GUÍA DE REMISIÓN" (remitente o transportista): documento de traslado de mercadería, sin importe a cobrar. Es NOTA_CREDITO si el documento se titula "NOTA DE CRÉDITO" / "Credit Note" o indica que rectifica/anula/modifica otro comprobante (ej. "Rectifica: FFL1-0003067"). Es NOTA_DEBITO si se titula "NOTA DE DÉBITO". NO deduzcas el tipo por la serie o el prefijo del número (series como FC01 o FC02 también son facturas normales): solo por el título del documento o su referencia a otro comprobante. Ante la duda, "FACTURA".
+   - es_correccion_descripcion: true SOLO si es una nota de crédito cuyo motivo es corregir la descripción u otros datos del comprobante (ej. "Corrección por error en la descripción", "Corrección en la descripción", código de motivo 03) y NO modifica el monto a pagar: su "Importe Total" es S/ 0.00. En ese caso total_factura, base_gravada, igv_monto y monto_neto_proveedor deben ser 0.00 (NO tomes el valor unitario de las líneas, que solo repite el monto de la factura corregida). false en cualquier otro documento, incluidas las notas de crédito que anulan, devuelven o descuentan monto.
    - documento_referencia: solo para notas de crédito/débito, serie y número del comprobante que modifica o rectifica (ej. "FFL1-0003067"); null en los demás casos.
 7. fecha_emision: formato "YYYY-MM-DD".
 8. fecha_vencimiento: formato "YYYY-MM-DD".
    - Si el comprobante especifica fecha de vencimiento, cuotas a crédito o días de crédito, extrae esa fecha exacta.
    - Si es al contado, no tiene crédito o es pago inmediato/suscripción, fecha_vencimiento DEBE SER IGUAL a fecha_emision.
 9. moneda: "PEN" o "USD".
-10. total_factura: número float positivo del importe total a pagar (incluyendo impuestos).
+10. total_factura: número float positivo del importe total a pagar (incluyendo impuestos). Es 0.00 solo en notas de crédito de corrección de descripción (ver es_correccion_descripcion).
 11. base_gravada: número float del valor venta / operaciones gravadas afectas a IGV. Si no aplica IGV (inafecto/exterior), puede ser 0 o igual al total.
 12. tasa_igv: número (18, 10, 0).
 13. igv_monto: número float del IGV. Si es 0 o del exterior, 0.00.
@@ -48,6 +49,7 @@ Estructura JSON exacta:
   "tipo_comprobante": "Factura Electrónica",
   "tipo_documento": "FACTURA",
   "documento_referencia": null,
+  "es_correccion_descripcion": false,
   "fecha_emision": "2026-08-24",
   "fecha_vencimiento": "2026-09-23",
   "condicion_pago": "CREDITO",
@@ -185,6 +187,10 @@ export function normalizeInvoiceData(raw) {
     : docKind === 'ND' ? 'Nota de Débito Electrónica'
     : (raw.tipo_comprobante ? String(raw.tipo_comprobante).trim() : 'Factura Electrónica');
 
+  // Nota de crédito que solo corrige la descripción: no mueve montos, aunque las líneas repitan el valor de la factura corregida
+  const ncCorreccion = docKind === 'NC' && (raw.es_correccion_descripcion === true || /^(true|si|sí)$/i.test(String(raw.es_correccion_descripcion ?? '')));
+  const montoOCero = (v) => (ncCorreccion ? 0 : v);
+
   return {
     ruc_emisor: raw.ruc_emisor ? String(raw.ruc_emisor).replace(/[^0-9]/g, '') : null,
     nombre_emisor: raw.nombre_emisor ? String(raw.nombre_emisor).trim() : null,
@@ -194,19 +200,20 @@ export function normalizeInvoiceData(raw) {
     tipo_comprobante: tipoComprobante,
     tipo_documento: docKind === 'NC' ? 'NOTA_CREDITO' : docKind === 'ND' ? 'NOTA_DEBITO' : (String(raw.tipo_documento || '').toUpperCase() === 'BOLETA' ? 'BOLETA' : (String(raw.tipo_documento || '').toUpperCase() === 'GUIA_REMISION' ? 'GUIA_REMISION' : 'FACTURA')),
     documento_referencia: docKind && raw.documento_referencia ? String(raw.documento_referencia).trim() : null,
+    nc_correccion: ncCorreccion,
     fecha_emision: fechaEmision,
     fecha_vencimiento: fechaVenc,
     condicion_pago: raw.condicion_pago ? String(raw.condicion_pago).toUpperCase().trim() : 'CONTADO',
     moneda: raw.moneda ? String(raw.moneda).toUpperCase().trim() : 'PEN',
-    total_factura: total != null ? Math.round(total * 100) / 100 : null,
-    base_gravada: base != null ? Math.round(base * 100) / 100 : null,
+    total_factura: ncCorreccion ? 0 : (total != null ? Math.round(total * 100) / 100 : null),
+    base_gravada: ncCorreccion ? 0 : (base != null ? Math.round(base * 100) / 100 : null),
     tasa_igv: tasa,
-    igv_monto: igv != null ? Math.round(igv * 100) / 100 : null,
+    igv_monto: ncCorreccion ? 0 : (igv != null ? Math.round(igv * 100) / 100 : null),
     inafecto: Math.round(inafecto * 100) / 100,
-    aplica_detraccion: aplicaDet && (pctDet > 0 || (montoDet != null && montoDet > 0)),
+    aplica_detraccion: !ncCorreccion && aplicaDet && (pctDet > 0 || (montoDet != null && montoDet > 0)),
     porcentaje_detraccion: pctDet,
-    monto_detraccion: montoDet != null ? Math.round(montoDet * 100) / 100 : 0,
-    monto_neto_proveedor: neto != null ? Math.round(neto * 100) / 100 : total,
+    monto_detraccion: ncCorreccion ? 0 : (montoDet != null ? Math.round(montoDet * 100) / 100 : 0),
+    monto_neto_proveedor: ncCorreccion ? 0 : (neto != null ? Math.round(neto * 100) / 100 : total),
     cuenta_banco_nacion: raw.cuenta_banco_nacion ? String(raw.cuenta_banco_nacion).trim() : null,
     tipo_bien_servicio: raw.tipo_bien_servicio ? String(raw.tipo_bien_servicio).trim() : null,
     confianza: raw.confianza ? String(raw.confianza).toLowerCase() : (total != null ? 'alta' : 'baja')
@@ -322,6 +329,8 @@ export function extractInvoiceFromXml(xmlStr) {
     const xmlDocKind = /<(?:[a-zA-Z0-9]+:)?CreditNote[\s>]/i.test(xmlStr) ? 'NOTA_CREDITO'
       : /<(?:[a-zA-Z0-9]+:)?DebitNote[\s>]/i.test(xmlStr) ? 'NOTA_DEBITO' : null;
     const refBlock = xmlStr.match(/<(?:[a-zA-Z0-9]+:)?(?:BillingReference|InvoiceDocumentReference)[^>]*>[\s\S]*?<(?:[a-zA-Z0-9]+:)?ID[^>]*>([^<]+)<\//i);
+    // Código de motivo de la nota (catálogo 09 SUNAT): 03 = corrección por error en la descripción
+    const motivoNota = xmlStr.match(/<(?:[a-zA-Z0-9]+:)?DiscrepancyResponse[^>]*>[\s\S]*?<(?:[a-zA-Z0-9]+:)?ResponseCode[^>]*>\s*([0-9]+)\s*<\//i);
     const issueDate = extractTag('IssueDate');
     const currency = extractTag('DocumentCurrencyCode') || 'PEN';
 
@@ -417,6 +426,7 @@ export function extractInvoiceFromXml(xmlStr) {
       tipo_comprobante: xmlDocKind === 'NOTA_CREDITO' ? 'Nota de Crédito Electrónica' : xmlDocKind === 'NOTA_DEBITO' ? 'Nota de Débito Electrónica' : 'Factura Electrónica',
       tipo_documento: xmlDocKind || 'FACTURA',
       documento_referencia: xmlDocKind && refBlock ? refBlock[1].trim() : null,
+      es_correccion_descripcion: xmlDocKind === 'NOTA_CREDITO' && motivoNota?.[1] === '03',
       fecha_emision: issueDate,
       fecha_vencimiento: dueDate,
       condicion_pago: (xmlStr.includes('CREDITO') || xmlStr.includes('Crédito') || xmlStr.includes('Credito')) ? 'CREDITO' : 'CONTADO',

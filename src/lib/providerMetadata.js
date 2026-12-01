@@ -55,6 +55,7 @@ export function formatProviderMetadataTag(data) {
   if (kind && data.documento_referencia) {
     parts.push(`Ref:${String(data.documento_referencia).replace(/[|\]]/g, '').trim().substring(0, 30)}`);
   }
+  if (kind === 'NC' && data.nc_correccion) parts.push('Corr:1');
   if (data.fecha_vencimiento) parts.push(`Venc:${data.fecha_vencimiento}`);
   if (data.condicion_pago) parts.push(`Cond:${data.condicion_pago}`);
   if (data.aplica_detraccion && data.monto_detraccion > 0) {
@@ -99,6 +100,8 @@ export function parseProviderMetadataTag(detalle) {
 
     const ref = content.match(/Ref:\s*([^|\]]+)/i);
     if (ref) result.documento_referencia = ref[1].trim();
+
+    if (/Corr:\s*1/i.test(content)) result.es_correccion = true;
 
     const venc = content.match(/Venc:\s*([0-9]{4}-[0-9]{2}-[0-9]{2})/i);
     if (venc) result.fecha_vencimiento = venc[1];
@@ -168,6 +171,16 @@ export function parseProviderMetadataTag(detalle) {
 }
 
 /**
+ * ¿La nota de crédito solo corrige la descripción (o cualquier dato no monetario)? No resta nada de la factura.
+ * Se reconoce por la marca "Corr:1" que guarda la lectura, o porque el importe de la nota es 0.
+ */
+export function esNotaCreditoDeCorreccion(item) {
+  if (getExpenseDocumentKind(item) !== 'NC') return false;
+  if ((parseProviderMetadataTag(item.cr168_detalle) || {}).es_correccion) return true;
+  return Math.abs(Number(item.cr168_montototalincluyendoigv || 0)) < 0.01;
+}
+
+/**
  * Empareja cada nota de crédito (NC) del buzón con la factura que rectifica.
  * 1) por el comprobante de referencia guardado en la etiqueta (Ref:);
  * 2) si no hay referencia, por mismo RUC y mismo monto (la factura más cercana anterior a la nota).
@@ -195,14 +208,16 @@ export function buildCreditNoteLinks(expenses) {
   for (const nc of notes) {
     const ref = normNum((parseProviderMetadataTag(nc.cr168_detalle) || {}).documento_referencia);
     const ruc = rucOf(nc);
-    const amount = amountOf(nc);
+    const correccion = esNotaCreditoDeCorreccion(nc);
+    // Una nota de corrección no resta monto: se enlaza a su factura (por la referencia) pero no la netea
+    const amount = correccion ? 0 : amountOf(nc);
     const sameSupplier = (inv) => !ruc || !rucOf(inv) || rucOf(inv) === ruc;
 
     let target = null;
     if (ref) {
       target = invoices.find(inv => normNum(inv.cr168_numerodecomprobante).endsWith(ref) && sameSupplier(inv)) || null;
     }
-    if (!target && ruc) {
+    if (!target && ruc && !correccion) {
       const candidates = invoices
         .filter(inv => rucOf(inv) === ruc && Math.abs(amountOf(inv) - amount) < 0.01 && !byInvoice.has(inv.cr168_reportedegastosid))
         .sort((a, b) => Math.abs(dateOf(nc) - dateOf(a)) - Math.abs(dateOf(nc) - dateOf(b)));
@@ -215,7 +230,7 @@ export function buildCreditNoteLinks(expenses) {
       const entry = byInvoice.get(id) || { notes: [], applied: 0, netted: false };
       entry.notes.push(nc);
       entry.applied += amount;
-      entry.netted = entry.applied >= amountOf(target) - 0.01;
+      entry.netted = entry.applied > 0.01 && entry.applied >= amountOf(target) - 0.01;
       byInvoice.set(id, entry);
     }
   }

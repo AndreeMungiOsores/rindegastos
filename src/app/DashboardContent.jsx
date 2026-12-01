@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { getVendorArea } from '../lib/vendorAreaMatcher.js';
-import { parseProviderMetadataTag, getExpenseDocumentKind, getDocumentKindLabel, buildCreditNoteLinks } from '../lib/providerMetadata.js';
+import { parseProviderMetadataTag, getExpenseDocumentKind, getDocumentKindLabel, buildCreditNoteLinks, esNotaCreditoDeCorreccion } from '../lib/providerMetadata.js';
 import { getAmountAlert } from '../lib/iaAmountAlert.js';
 import { buildLoanSlots, splitEqualCents, validateCustomAmounts, toCents } from '../lib/loanSchedule.js';
 import { buildDuplicateIndex, describirDuplicados } from '../lib/duplicadosGastos.js';
@@ -1013,6 +1013,7 @@ export default function AdminDashboard({ onLogout }) {
           saldo = Math.max(0, facMonto - (entry?.applied || ncMonto));
           estado = entry?.netted ? 'total' : 'parcial';
         }
+        if (esNotaCreditoDeCorreccion(nc)) estado = 'correccion';
         const ref = (parseProviderMetadataTag(nc.cr168_detalle) || {}).documento_referencia || null;
         return { nc, target, moneda: ncFin.moneda === 'USD' ? 'USD' : 'PEN', ncMonto, facMonto, saldo, estado, ref };
       });
@@ -1151,9 +1152,9 @@ export default function AdminDashboard({ onLogout }) {
   // KPIs de la pestaña "Notas de Crédito" (sobre todas las notas, igual que los KPIs del buzón)
   const creditNoteStats = useMemo(() => {
     const empty = () => ({ count: 0, pen: 0, usd: 0 });
-    const s = { total: empty(), completo: empty(), parcial: empty(), sinFactura: empty() };
+    const s = { total: empty(), completo: empty(), parcial: empty(), sinFactura: empty(), correccion: empty() };
     for (const row of creditNoteRows) {
-      const bucket = row.estado === 'total' ? s.completo : row.estado === 'parcial' ? s.parcial : s.sinFactura;
+      const bucket = row.estado === 'total' ? s.completo : row.estado === 'parcial' ? s.parcial : row.estado === 'correccion' ? s.correccion : s.sinFactura;
       for (const b of [s.total, bucket]) {
         b.count += 1;
         if (row.moneda === 'USD') b.usd += row.ncMonto;
@@ -2381,7 +2382,7 @@ export default function AdminDashboard({ onLogout }) {
       const ExcelJS = await import('exceljs');
       const workbook = new ExcelJS.Workbook();
       const worksheet = workbook.addWorksheet('Notas de Crédito');
-      const estadoTxt = { total: 'Neteo total', parcial: 'Neteo parcial', sin_factura: 'Sin factura emparejada' };
+      const estadoTxt = { total: 'Neteo total', parcial: 'Neteo parcial', sin_factura: 'Sin factura emparejada', correccion: 'Corrección sin monto' };
       const rows = filteredCreditNotes.map(r => [
         r.nc.cr168_nombredelcomercio || '',
         r.nc.cr168_rucdelcomercio || '',
@@ -4529,6 +4530,7 @@ export default function AdminDashboard({ onLogout }) {
                 const ESTADO_NETEO = {
                   total: { label: 'Neteo total', color: '#7c3aed', bg: '#f5f3ff', border: '#c4b5fd', hint: 'La nota cubre todo el monto de la factura: ya no es una cuenta por pagar' },
                   parcial: { label: 'Neteo parcial', color: '#b45309', bg: '#fffbeb', border: '#fde68a', hint: 'La nota cubre solo una parte de la factura: queda un saldo por pagar' },
+                  correccion: { label: 'Corrección sin monto', color: '#0369a1', bg: '#f0f9ff', border: '#bae6fd', hint: 'La nota solo corrige la descripción o datos de la factura: no resta monto y la factura sigue por pagar' },
                   sin_factura: { label: 'Sin factura emparejada', color: '#b91c1c', bg: '#fef2f2', border: '#fecaca', hint: 'No se encontró la factura que rectifica esta nota: conviene revisarla' }
                 };
                 const nStats = creditNoteStats;
@@ -5931,9 +5933,11 @@ export default function AdminDashboard({ onLogout }) {
                     {getExpenseDocumentKind(activeExpense) === 'NC' && (
                       <div className="info-row" style={{ marginBottom: '1rem', background: '#f5f3ff', border: '1px solid #c4b5fd', borderRadius: '8px', padding: '0.6rem 0.8rem', color: '#5b21b6', fontSize: '0.85rem' }}>
                         <span>
-                          Nota de crédito: no requiere aprobación ni desembolso.
+                          {esNotaCreditoDeCorreccion(activeExpense)
+                            ? 'Nota de crédito de corrección (sin monto): solo corrige la descripción de la factura, no la anula ni la netea; no requiere aprobación ni desembolso.'
+                            : 'Nota de crédito: no requiere aprobación ni desembolso.'}
                           {creditLinks.byNote.get(activeExpense.cr168_reportedegastosid) && (
-                            <> Aplicada a la factura <strong>{creditLinks.byNote.get(activeExpense.cr168_reportedegastosid).cr168_numerodecomprobante}</strong>.</>
+                            <> {esNotaCreditoDeCorreccion(activeExpense) ? 'Corrige la factura' : 'Aplicada a la factura'} <strong>{creditLinks.byNote.get(activeExpense.cr168_reportedegastosid).cr168_numerodecomprobante}</strong>.</>
                           )}
                         </span>
                       </div>
