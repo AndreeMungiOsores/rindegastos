@@ -122,13 +122,32 @@ export function confirmarOperacionEnTexto(texto, id) {
 }
 
 /**
+ * Importe del voucher leído directo del texto del PDF, solo si hay UN único importe "S/ 146.00" en todo el documento.
+ * Respaldo para cuando la IA no devuelve el monto (pasa con los "Detalle de solicitud" de Interbank). Si hay varios importes
+ * distintos (por ejemplo transferido y comisión) no se adivina: devuelve null.
+ */
+export function montoUnicoEnTexto(texto) {
+  const montos = new Set();
+  for (const m of String(texto || '').matchAll(/S\/\s*([0-9]{1,3}(?:,[0-9]{3})*|[0-9]+)\.([0-9]{2})(?![0-9])/g)) {
+    montos.add(Number(m[1].replace(/,/g, '') + '.' + m[2]));
+  }
+  return montos.size === 1 ? [...montos][0] : null;
+}
+
+/**
  * Lee los metadatos del voucher con IA y verifica el N° de operación contra el texto del PDF.
  * `extracted.id_desembolso` queda en null si no se pudo confirmar; `extracted.verificacion_operacion` dice qué pasó.
  */
 export async function leerMetadatosVerificados(buffer, filename) {
   const extracted = await extractVoucherMetadata(buffer, filename);
-  if (extracted?.id_desembolso && /\.pdf$/i.test(filename || '')) {
-    const v = confirmarOperacionEnTexto(await textoDePdf(buffer), extracted.id_desembolso);
+  const esPdf = /\.pdf$/i.test(filename || '');
+  const texto = esPdf ? await textoDePdf(buffer) : '';
+  if (extracted && !(Number(extracted.monto) > 0) && texto) {
+    const monto = montoUnicoEnTexto(texto);
+    if (monto) { extracted.monto = monto; extracted.monto_origen = 'texto_pdf'; }
+  }
+  if (extracted?.id_desembolso && esPdf) {
+    const v = confirmarOperacionEnTexto(texto, extracted.id_desembolso);
     if (v.estado === 'corregido') console.warn(`[VoucherDesembolso] N° de operación corregido con el texto del PDF: ${extracted.id_desembolso} -> ${v.id}`);
     if (v.estado === 'no_confirmado') console.warn(`[VoucherDesembolso] El N° de operación "${extracted.id_desembolso}" no aparece en el PDF; se descarta.`);
     extracted.id_desembolso_leido = extracted.id_desembolso;

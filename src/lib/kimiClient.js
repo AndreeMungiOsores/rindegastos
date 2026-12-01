@@ -376,12 +376,12 @@ Reglas estrictas:
    - Si el banco es Interbank: extrae el "Número de Solicitud" (o "Número de Operación" si no tiene solicitud).
    - Debe ser únicamente la cadena de dígitos o código alfanumérico identificador sin palabras alrededor.
 3. Si un dato no existe o no se puede determinar, usa null (NUNCA uses "null", "undefined" ni strings vacíos).
-4. monto: número float positivo del importe transferido al beneficiario (ej. 54.90). Si el voucher distingue el monto transferido del "monto total" (que incluye comisión o ITF), usa el monto transferido, sin comisiones.
+4. monto: número float positivo del importe transferido al beneficiario (ej. 54.90). Si el voucher distingue el monto transferido del "monto total" (que incluye comisión o ITF), usa el monto transferido, sin comisiones. En un "Detalle de solicitud" de Interbank el importe aparece como "Monto S/ 146.00" en la sección "Información de pago" (el texto extraído puede venir desordenado: busca el importe precedido de "S/", por ejemplo "S/ 146.00", y no lo confundas con números de cuenta).
 5. moneda: "PEN" | "USD"
 6. fecha: la fecha en que SE EJECUTÓ la transferencia, en formato "YYYY-MM-DD", o null. Reglas por banco:
    - BBVA: el campo "Fecha / Hora" del recuadro de la operación. NO uses la fecha y hora impresas arriba a la derecha de la hoja: esa es de cuando se descargó la constancia.
    - BCP "operación diferida": la "Fecha de proceso" (si no aparece, la "Fecha de envío"). No uses la fecha de preparación ni la del encabezado de la hoja.
-   - Interbank: la fecha de la operación o de ejecución, no la de consulta o impresión.
+   - Interbank: la fecha de la operación o de ejecución, no la de consulta o impresión. En un "Detalle de solicitud" (archivo ATerceros_Detalle) usa la fecha de la autorización, que es la última línea con fecha y hora de "Autorizadores" (si no hay autorización, la de "Creación").
    - Convierte siempre a YYYY-MM-DD (por ejemplo 24/07/2026 → 2026-07-24).
 7. beneficiario: nombre de la persona o empresa que recibe el pago, o null.
 
