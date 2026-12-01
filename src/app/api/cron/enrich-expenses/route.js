@@ -6,7 +6,7 @@ import { getAccessToken } from '../../../../lib/tokenManager.js';
 import { updateExpense } from '../../../../lib/dataverseClient.js';
 import { extractFromComprobante, tasaIgvValida } from '../../../../lib/kimiClient.js';
 import { resolverComercio } from '../../../../lib/sunatRucClient.js';
-import { estandarizarRazonSocialReciente } from '../../../../lib/razonSocialSweep.js';
+import { estandarizarRazonSocialReciente, estandarizarRazonSocialRindeViajes } from '../../../../lib/razonSocialSweep.js';
 import { formatAmountAlertConfidence, isLowConfidence } from '../../../../lib/iaAmountAlert.js';
 import { decidirPropina, evaluarMontoRegistrado } from '../../../../lib/propinaIa.js';
 
@@ -64,6 +64,12 @@ async function handleEnrichExpenses({ force = false } = {}) {
       return { error: err.message };
     });
 
+    // Lo mismo para los gastos de RindeViajes (rin_gasto). Independiente: si falla, RindeGastos no se ve afectado.
+    const razonSocialViajes = await estandarizarRazonSocialRindeViajes().catch(err => {
+      console.error('[EnrichCron] No se pudo estandarizar la razón social de RindeViajes:', err.message);
+      return { error: err.message };
+    });
+
     // 1. Consultar únicamente los gastos con imagen que NO tienen el flag ia_procesado = true
     const campos = [
       'cr168_reportedegastosid',
@@ -113,6 +119,7 @@ async function handleEnrichExpenses({ force = false } = {}) {
         processedCount: 0,
         enDescanso: enDescanso.length,
         razonSocial,
+        razonSocialViajes,
         executionTimeMs: Date.now() - startTime
       });
     }
@@ -252,6 +259,7 @@ async function handleEnrichExpenses({ force = false } = {}) {
       remainingCount: Math.max(0, pendingExpenses.length - batchToProcess.length),
       enDescanso: enDescanso.length,
       razonSocial,
+      razonSocialViajes,
       exitosos,
       alertas,
       errores,
