@@ -3,10 +3,9 @@ export const maxDuration = 60;
 import { NextResponse } from 'next/server';
 import axios from 'axios';
 import crypto from 'crypto';
-import { beneficiarioCoincide } from '../../../../lib/voucherMatch.js';
+import { voucherEsDelGasto } from '../../../../lib/voucherMatch.js';
 import { getAccessToken } from '../../../../lib/tokenManager.js';
-import { updateExpense } from '../../../../lib/dataverseClient.js';
-import { extractVoucherMetadata } from '../../../../lib/kimiClient.js';
+import { guardarDatosDesembolso, analizarVoucher } from '../../../../lib/voucherDesembolso.js';
 
 const DATAVERSE_BASE_URL = 'https://org1123c726.api.crm2.dynamics.com/api/data/v9.2';
 
@@ -58,7 +57,8 @@ async function handleEnrichVouchers(request) {
       'cr168_id_desembolso',
       'cr168_estado',
       'cr168_detalle',
-      'cr168_nombrereporte'
+      'cr168_nombrereporte',
+      'cr168_nombredelcomercio'
     ].join(',');
 
     let allRecords = [];
@@ -146,14 +146,15 @@ async function handleEnrichVouchers(request) {
       try {
         const buffer = await downloadVoucher(id, token);
         const huella = huellaDe(buffer);
-        let extracted;
+        let analisis;
         if (voucherCache.has(huella)) {
           console.log(`[EnrichVouchersCron] ⚡ Reutilizando lectura de un voucher idéntico ("${vName}")`);
-          extracted = voucherCache.get(huella);
+          analisis = voucherCache.get(huella);
         } else {
-          extracted = await extractVoucherMetadata(buffer, vName);
-          voucherCache.set(huella, extracted);
+          analisis = await analizarVoucher(buffer, vName); // metadatos + vista previa, una sola vez por archivo
+          voucherCache.set(huella, analisis);
         }
+        const extracted = analisis.extracted;
 
         const rawId = extracted?.id_desembolso;
         const isInvalid = !rawId || rawId === 'null' || rawId === 'undefined' || String(rawId).trim() === '';
@@ -161,7 +162,7 @@ async function handleEnrichVouchers(request) {
         if (isInvalid) {
           console.warn(`[EnrichVouchersCron] ⚠️ Sin ID de operación válido en ${vName}. Banco: ${extracted?.banco}`);
           omitidos.push({ id, voucher: vName, banco: extracted?.banco });
-        } else if (!beneficiarioCoincide(item.cr168_vendedor, extracted?.beneficiario).coincide) {
+        } else if (!voucherEsDelGasto(item, extracted?.beneficiario)) {
           // El voucher es de otra persona: no se escribe el N° (finanzas lo revisa o lo ingresa a mano).
           console.warn(`[EnrichVouchersCron] ⚠️ El beneficiario del voucher "${extracted.beneficiario}" no coincide con "${item.cr168_vendedor}"; no se escribe la operación ${rawId}.`);
           revisar.push({ id, voucher: vName, vendedor: item.cr168_vendedor, beneficiario: extracted.beneficiario, id_desembolso: String(rawId).trim() });
@@ -169,8 +170,10 @@ async function handleEnrichVouchers(request) {
           const idDesembolsoFinal = String(rawId).trim();
           console.log(`[EnrichVouchersCron] ✅ Banco: ${extracted.banco} | ID: ${idDesembolsoFinal} (${extracted.campo_origen})`);
 
-          await updateExpense(id, { cr168_id_desembolso: idDesembolsoFinal });
+          // ID de operación + fecha, banco, monto y vista previa del voucher (los usa el módulo "Desembolsos" del app)
+          const { faltantes } = await guardarDatosDesembolso(id, analisis, { cr168_id_desembolso: idDesembolsoFinal }, item);
           exitosos.push({ id, voucher: vName, banco: extracted.banco, id_desembolso: idDesembolsoFinal });
+          if (faltantes.length > 0) revisar.push({ id, voucher: vName, motivo: `No se pudo leer: ${faltantes.join(', ')}` });
 
           // Si otros gastos pendientes tienen exactamente el mismo archivo (mismo nombre Y mismo contenido), se actualizan de inmediato.
           // Con el mismo nombre pero otro contenido es otra operación: se deja para que se lea por separado.
@@ -182,12 +185,13 @@ async function handleEnrichVouchers(request) {
                 console.log(`[EnrichVouchersCron] Gasto ${sib.cr168_reportedegastosid} tiene un voucher con el mismo nombre pero distinto contenido; se procesa aparte.`);
                 continue;
               }
-              if (!beneficiarioCoincide(sib.cr168_vendedor, extracted?.beneficiario).coincide) {
+              if (!voucherEsDelGasto(sib, extracted?.beneficiario)) {
                 console.warn(`[EnrichVouchersCron] ⚠️ Gasto ${sib.cr168_reportedegastosid} (${sib.cr168_vendedor}) comparte el archivo pero el beneficiario es "${extracted.beneficiario}"; no se escribe.`);
                 revisar.push({ id: sib.cr168_reportedegastosid, voucher: vName, vendedor: sib.cr168_vendedor, beneficiario: extracted.beneficiario, id_desembolso: idDesembolsoFinal });
                 continue;
               }
-              await updateExpense(sib.cr168_reportedegastosid, { cr168_id_desembolso: idDesembolsoFinal });
+              const { faltantes: faltantesSib } = await guardarDatosDesembolso(sib.cr168_reportedegastosid, analisis, { cr168_id_desembolso: idDesembolsoFinal }, sib);
+              if (faltantesSib.length > 0) revisar.push({ id: sib.cr168_reportedegastosid, voucher: vName, motivo: `No se pudo leer: ${faltantesSib.join(', ')}` });
               procesados.add(sib.cr168_reportedegastosid);
               exitosos.push({ id: sib.cr168_reportedegastosid, voucher: vName, banco: extracted.banco, id_desembolso: idDesembolsoFinal, parent: id });
               console.log(`[EnrichVouchersCron] ⚡ Gasto hermano ${sib.cr168_reportedegastosid} actualizado automáticamente con el mismo ID.`);

@@ -33,3 +33,20 @@ export function beneficiarioCoincide(vendedor, beneficiario) {
   const necesarios = Math.min(2, a.size, b.size);
   return { coincide: comunes >= necesarios, comparable: true };
 }
+
+/** ¿Es una factura del buzón de proveedores? (se paga al proveedor, no al colaborador que la registró) */
+export function esGastoBuzon(gasto) {
+  return Boolean(
+    (gasto?.cr168_detalle && String(gasto.cr168_detalle).includes('[Factura Correo]')) ||
+    (gasto?.cr168_nombrereporte && String(gasto.cr168_nombrereporte).startsWith('[Factura]'))
+  );
+}
+
+/**
+ * ¿El voucher es de este gasto? En una rendición el beneficiario es el colaborador; en una factura del buzón es el proveedor
+ * (el comercio del gasto). Si no coincide, no se escribe nada leído por la IA.
+ */
+export function voucherEsDelGasto(gasto, beneficiario) {
+  if (beneficiarioCoincide(gasto?.cr168_vendedor, beneficiario).coincide) return true;
+  return esGastoBuzon(gasto) && beneficiarioCoincide(gasto?.cr168_nombredelcomercio, beneficiario).coincide;
+}

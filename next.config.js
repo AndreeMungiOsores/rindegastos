@@ -1,5 +1,13 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  // mupdf (conversión de PDF a imagen) es WebAssembly: se carga desde node_modules sin empaquetarlo y se incluyen sus archivos en el despliegue
+  experimental: {
+    serverComponentsExternalPackages: ['mupdf'],
+    outputFileTracingIncludes: {
+      '/api/gastos': ['./node_modules/mupdf/dist/**/*'],
+      '/api/cron/enrich-vouchers': ['./node_modules/mupdf/dist/**/*'],
+    },
+  },
   webpack: (config, { isServer }) => {
     if (!isServer) {
       config.resolve.fallback = {

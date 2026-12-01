@@ -1,13 +1,15 @@
 import { NextResponse } from 'next/server';
 import { getExpenses, updateExpense, getExpense, uploadFileToExpense, fetchExpenseBinary } from '../../../lib/dataverseClient.js';
 import { sendEmail } from '../../../lib/graphClient.js';
-import { extractVoucherMetadata } from '../../../lib/kimiClient.js';
+import { analizarVoucher, guardarDatosDesembolso } from '../../../lib/voucherDesembolso.js';
+import { voucherEsDelGasto } from '../../../lib/voucherMatch.js';
 import { optimizePdfBuffer } from '../../../lib/pdfOptimizer.js';
 import { getSupabaseAdmin } from '../../../lib/supabaseClient.js';
 import { normalizeExpenseChoices } from '../../../lib/dataverseChoiceResolver.js';
 import { isLowConfidence } from '../../../lib/iaAmountAlert.js';
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
 export async function GET() {
   try {
@@ -157,11 +159,13 @@ export async function PATCH(request) {
 
       console.log(`[API PATCH] Iniciando actualización masiva para ${ids.length} registros...`);
 
-      // Si se adjunta un voucher en lote, intentar auto-extraer el ID de desembolso con IA
+      // Si se adjunta un voucher en lote, leerlo UNA sola vez con IA: ID de operación, fecha, banco, monto y vista previa
       let autoIdDesembolso = null;
+      let analisis = null;
       if (voucherBuffer) {
         try {
-          const extracted = await extractVoucherMetadata(voucherBuffer, voucherName);
+          analisis = await analizarVoucher(voucherBuffer, voucherName);
+          const extracted = analisis.extracted;
           if (extracted?.id_desembolso) {
             autoIdDesembolso = extracted.id_desembolso;
             console.log(`[API PATCH Masivo] ID Desembolso auto-extraído para lote: ${autoIdDesembolso} (${extracted.banco})`);
@@ -177,21 +181,51 @@ export async function PATCH(request) {
         || null;
 
       // 1. Actualizar secuencialmente cada gasto en Dataverse y subir voucher si existe
+      const revisar = []; // gastos que quedaron sin completar o cuyo voucher no es de ese colaborador
       for (const expenseId of ids) {
         const updateData = {};
         if (cr168_estado !== undefined) updateData.cr168_estado = cr168_estado;
         if (cr168_aprobado !== undefined) updateData.cr168_aprobado = cr168_aprobado;
-        if (resolvedIdDesembolso !== null) {
-          updateData.cr168_id_desembolso = resolvedIdDesembolso;
+
+        // El voucher debe ser del colaborador del gasto: si el beneficiario no coincide, no se escribe nada de lo leído por la IA
+        let datosPermitidos = Boolean(analisis);
+        let gasto = null;
+        if (analisis) {
+          try {
+            gasto = await getExpense(expenseId);
+            if (!voucherEsDelGasto(gasto, analisis.extracted?.beneficiario)) {
+              datosPermitidos = false;
+              revisar.push({ id: expenseId, vendedor: gasto?.cr168_vendedor, beneficiario: analisis.extracted?.beneficiario, motivo: 'El beneficiario del voucher no coincide con el colaborador' });
+            }
+          } catch (e) {
+            console.warn(`[API PATCH Masivo] No se pudo verificar el beneficiario del gasto ${expenseId}: ${e.message}`);
+          }
+        }
+
+        // Un ID escrito a mano manda sobre el leído por la IA
+        const idFinal = (cr168_id_desembolsoRaw && String(cr168_id_desembolsoRaw).trim()) || (datosPermitidos ? autoIdDesembolso : null);
+        if (idFinal) {
+          updateData.cr168_id_desembolso = idFinal;
         }
 
         await updateExpense(expenseId, updateData);
-        
+
         if (voucherBuffer) {
           try {
             await uploadVoucherSafely(expenseId, voucherBuffer, voucherName);
           } catch (uploadErr) {
             console.error(`Error al subir voucher para gasto ${expenseId}:`, uploadErr.message);
+          }
+        }
+
+        // Fecha, banco, monto y vista previa del voucher (los lee el módulo "Desembolsos" del app de Power Apps)
+        if (analisis && datosPermitidos) {
+          try {
+            const { faltantes } = await guardarDatosDesembolso(expenseId, analisis, {}, gasto);
+            if (faltantes.length > 0) revisar.push({ id: expenseId, motivo: `No se pudo leer: ${faltantes.join(', ')}` });
+          } catch (e) {
+            console.error(`[API PATCH Masivo] Error al guardar los datos del desembolso del gasto ${expenseId}:`, e.message);
+            revisar.push({ id: expenseId, motivo: `Error al guardar los datos del desembolso: ${e.message}` });
           }
         }
       }
@@ -276,7 +310,7 @@ export async function PATCH(request) {
         }
       }
 
-      return NextResponse.json({ success: true, count: ids.length });
+      return NextResponse.json({ success: true, count: ids.length, revisar });
     }
 
     // --- CASO 2: ACTUALIZACIÓN INDIVIDUAL (DETAIL DRAWER) ---
@@ -334,14 +368,22 @@ export async function PATCH(request) {
       const result = await updateExpense(id, updateData);
 
       // Subir el voucher de desembolso si se proporcionó y auto-extraer ID
+      const revisar = [];
       if (voucherBuffer) {
         try {
           await uploadVoucherSafely(id, voucherBuffer, voucherName, previousExpense);
           try {
-            const extracted = await extractVoucherMetadata(voucherBuffer, voucherName);
-            if (extracted?.id_desembolso) {
-              await updateExpense(id, { cr168_id_desembolso: extracted.id_desembolso });
-              console.log(`[API PATCH Individual] ID Desembolso auto-extraído para gasto ${id}: ${extracted.id_desembolso} (${extracted.banco})`);
+            const analisis = await analizarVoucher(voucherBuffer, voucherName);
+            const extracted = analisis.extracted;
+            if (!voucherEsDelGasto(previousExpense, extracted?.beneficiario)) {
+              console.warn(`[API PATCH Individual] El beneficiario del voucher "${extracted?.beneficiario}" no coincide con "${previousExpense?.cr168_vendedor}"; no se escriben los datos leídos por la IA.`);
+              revisar.push({ id, vendedor: previousExpense?.cr168_vendedor, beneficiario: extracted?.beneficiario, motivo: 'El beneficiario del voucher no coincide con el colaborador' });
+            } else {
+              // Un ID escrito a mano en esta misma edición manda sobre el leído por la IA
+              const extra = (extracted?.id_desembolso && updateData.cr168_id_desembolso === undefined) ? { cr168_id_desembolso: extracted.id_desembolso } : {};
+              const { faltantes } = await guardarDatosDesembolso(id, analisis, extra, previousExpense);
+              if (faltantes.length > 0) revisar.push({ id, motivo: `No se pudo leer: ${faltantes.join(', ')}` });
+              console.log(`[API PATCH Individual] Datos del desembolso guardados para gasto ${id}: operación ${extracted?.id_desembolso} (${extracted?.banco})`);
             }
           } catch (aiErr) {
             console.warn(`[API PATCH Individual] No se pudo auto-extraer ID de desembolso: ${aiErr.message}`);
@@ -398,7 +440,7 @@ export async function PATCH(request) {
         }
       }
 
-      return NextResponse.json(result);
+      return NextResponse.json({ ...result, revisar });
     }
 
     return NextResponse.json({ error: 'Se requiere el parámetro id o una lista de ids' }, { status: 400 });
