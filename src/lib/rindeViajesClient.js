@@ -12,7 +12,8 @@ const DATAVERSE_BASE_URL = 'https://org1123c726.api.crm2.dynamics.com/api/data/v
 const ESTADO_VIAJE = { 683480000: 'Disponible', 683480001: 'Finalizado' };
 const APROBACION_VIAJE = { 683480000: 'Pendiente de aprobación', 683480001: 'Aprobado', 683480002: 'Rechazado' };
 const ESTADO_GASTO = { 683480000: 'Pendiente', 683480001: 'Aprobado', 683480002: 'Rechazado' };
-const ORIGEN_GASTO = { 683480000: 'Foto', 683480001: 'PDF', 683480002: 'Captura Yape/Plin', 683480003: 'Formulario Taxi' };
+const ORIGEN_GASTO = { 683480000: 'Foto', 683480001: 'PDF', 683480002: 'Captura Yape/Plin', 683480003: 'Formulario Taxi', 683480004: 'Cierre de viaje', 683480005: 'Sin comprobante' };
+const ORIGEN_SIN_COMPROBANTE = 683480005; // Alimentación sin boleta/factura/foto: el colaborador escribe monto y descripción
 
 const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const isGuid = (v) => GUID_RE.test(String(v || ''));
@@ -94,6 +95,10 @@ export async function getRindeViajesData() {
     return m ? `${m[1].replace(/-$/, '')}-${m[2]}` : comp;
   };
   const dupKeys = (g) => {
+    // Sin comprobante: todos comparten proveedor "Sin comprobante", así que la descripción entra en la clave (dos compras distintas del mismo monto no son duplicado)
+    if (g.rin_origen === ORIGEN_SIN_COMPROBANTE) {
+      return [`S|${g._ownerid_value}|${(g.rin_comentario || '').trim().toUpperCase().replace(/\s+/g, ' ')}|${g.rin_monto}|${g.rin_fechagasto}`];
+    }
     const keys = [`P|${g._ownerid_value}|${(g.rin_proveedor || '').trim().toUpperCase()}|${g.rin_monto}|${g.rin_fechagasto}`];
     const comp = normComprobante(g.rin_numerocomprobante);
     if (comp) keys.push(`C|${g._ownerid_value}|${comp}`);
@@ -134,6 +139,7 @@ export async function getRindeViajesData() {
       comentario: g.rin_comentario || '',
       origen: ORIGEN_GASTO[g.rin_origen] || '—',
       origenCodigo: g.rin_origen,
+      sinComprobante: g.rin_origen === ORIGEN_SIN_COMPROBANTE,
       estado: ESTADO_GASTO[g.rin_estado] || 'Pendiente',
       excedeSaldo: !!g.rin_excedesaldo,
       motivoRechazo: g.rin_motivorechazo || '',

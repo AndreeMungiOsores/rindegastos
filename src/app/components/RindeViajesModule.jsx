@@ -41,6 +41,7 @@ export default function RindeViajesModule() {
   const [categoriaFilter, setCategoriaFilter] = useState('ALL');
   const [colabFilter, setColabFilter] = useState('ALL');
   const [soloExceso, setSoloExceso] = useState(false);
+  const [soloSinComprobante, setSoloSinComprobante] = useState(false);
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState(null);
   const [expanded, setExpanded] = useState({});
@@ -63,7 +64,7 @@ export default function RindeViajesModule() {
   }, []);
 
   useEffect(() => { load(); }, [load]);
-  useEffect(() => { setPage(1); }, [search, estadoFilter, categoriaFilter, colabFilter, soloExceso, viajeFilter]);
+  useEffect(() => { setPage(1); }, [search, estadoFilter, categoriaFilter, colabFilter, soloExceso, soloSinComprobante, viajeFilter]);
   useEffect(() => { setImgState(selected?.tieneImagen ? 'loading' : 'idle'); }, [selected]);
 
   const viajes = data?.viajes || [];
@@ -103,16 +104,17 @@ export default function RindeViajesModule() {
       if (categoriaFilter !== 'ALL' && g.categoria !== categoriaFilter) return false;
       if (colabFilter !== 'ALL' && g.colaborador !== colabFilter) return false;
       if (soloExceso && !g.excedeSaldo) return false;
+      if (soloSinComprobante && !g.sinComprobante) return false;
       if (!q) return true;
       return [g.proveedor, g.ruc, g.comprobante, g.colaborador, g.comentario, g.viajeNombre, g.ciudad, g.categoria]
         .some(t => (t || '').toLowerCase().includes(q));
     }).sort((a, b) => String(b.fecha || '').localeCompare(String(a.fecha || '')) || String(b.creado || '').localeCompare(String(a.creado || '')));
-  }, [gastosViaje, search, estadoFilter, categoriaFilter, colabFilter, soloExceso]);
+  }, [gastosViaje, search, estadoFilter, categoriaFilter, colabFilter, soloExceso, soloSinComprobante]);
 
   const totalPages = Math.max(1, Math.ceil(filtrados.length / PAGE_SIZE));
   const pagina = filtrados.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
-  const hayFiltros = search || estadoFilter !== 'ALL' || categoriaFilter !== 'ALL' || colabFilter !== 'ALL' || soloExceso;
-  const limpiar = () => { setSearch(''); setEstadoFilter('ALL'); setCategoriaFilter('ALL'); setColabFilter('ALL'); setSoloExceso(false); };
+  const hayFiltros = search || estadoFilter !== 'ALL' || categoriaFilter !== 'ALL' || colabFilter !== 'ALL' || soloExceso || soloSinComprobante;
+  const limpiar = () => { setSearch(''); setEstadoFilter('ALL'); setCategoriaFilter('ALL'); setColabFilter('ALL'); setSoloExceso(false); setSoloSinComprobante(false); };
 
   const tabBtn = (id, label, icon) => (
     <button type="button" role="tab" aria-selected={subTab === id} className={`subtab-btn ${subTab === id ? 'active' : ''}`} onClick={() => setSubTab(id)}>
@@ -243,6 +245,10 @@ export default function RindeViajesModule() {
                 <input type="checkbox" checked={soloExceso} onChange={(e) => setSoloExceso(e.target.checked)} />
                 Solo exceden saldo
               </label>
+              <label className="rv-check">
+                <input type="checkbox" checked={soloSinComprobante} onChange={(e) => setSoloSinComprobante(e.target.checked)} />
+                Solo sin comprobante
+              </label>
             </div>
 
             <div className="cabify-table-container">
@@ -283,14 +289,14 @@ export default function RindeViajesModule() {
                         </td>
                         <td>
                           <span className="cell-ellipsis" title={g.proveedor}>{g.proveedor || '—'}</span>
-                          <div className="rv-sub">{g.ruc ? `RUC ${g.ruc}` : 'Sin RUC'}{g.comprobante ? ` · ${g.comprobante}` : ''}</div>
+                          <div className="rv-sub" title={g.sinComprobante ? g.comentario : undefined}>{g.sinComprobante ? (g.comentario || 'Sin descripción') : (<>{g.ruc ? `RUC ${g.ruc}` : 'Sin RUC'}{g.comprobante ? ` · ${g.comprobante}` : ''}</>)}</div>
                         </td>
                         <td>
                           <span className="cell-ellipsis" title={g.viajeNombre} style={{ maxWidth: 190 }}>{g.viajeNombre}</span>
                           <div className="rv-sub">{g.viajeCodigo ? `${g.viajeCodigo} · ` : ''}{g.ciudad}</div>
                         </td>
                         <td>{g.categoria}</td>
-                        <td style={{ textAlign: 'center' }}><Pill tone="neutral">{g.origen}</Pill></td>
+                        <td style={{ textAlign: 'center' }}><Pill tone={g.sinComprobante ? 'warn' : 'neutral'}>{g.origen}</Pill></td>
                         <td style={{ textAlign: 'center' }}><Pill tone={ESTADO_TONE[g.estado] || 'neutral'}>{g.estado}</Pill></td>
                         <td className="cabify-td-amount" style={{ textAlign: 'right' }}>
                           <span className="cabify-amount-val">S/ {money(g.monto)}</span>
@@ -464,7 +470,7 @@ export default function RindeViajesModule() {
                 )}
                 {selected.comentario && (
                   <div className="cabify-detail-field full-width">
-                    <span className="detail-label">{selected.origenCodigo === 683480003 ? 'Motivo del taxi' : 'Comentario'}</span>
+                    <span className="detail-label">{selected.sinComprobante ? 'Descripción del gasto' : selected.origenCodigo === 683480003 ? 'Motivo del taxi' : 'Comentario'}</span>
                     <p className="detail-value-desc">{selected.comentario}</p>
                   </div>
                 )}
@@ -475,8 +481,10 @@ export default function RindeViajesModule() {
                   </div>
                 )}
                 <div className="cabify-detail-field full-width">
-                  <span className="detail-label">{selected.origenCodigo === 683480003 ? 'Firma' : 'Comprobante'}</span>
-                  {!selected.tieneImagen ? (
+                  <span className="detail-label">{selected.sinComprobante ? 'Respaldo' : selected.origenCodigo === 683480003 ? 'Firma' : 'Comprobante'}</span>
+                  {selected.sinComprobante ? (
+                    <span><Pill tone="warn">Sin comprobante</Pill> <span className="detail-value-sub">El colaborador registró monto y descripción a mano: no hay boleta, factura ni foto. Conviene revisarlo con más cuidado.</span></span>
+                  ) : !selected.tieneImagen ? (
                     <div className="cabify-motive-empty"><span>Este gasto no tiene imagen guardada</span></div>
                   ) : (
                     <>
