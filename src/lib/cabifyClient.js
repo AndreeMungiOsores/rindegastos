@@ -2,6 +2,7 @@ import axios from 'axios';
 import fs from 'fs';
 import path from 'path';
 import { getSupabaseAdmin, CABIFY_TABLE } from './supabaseClient.js';
+import { separarAjustesCabify, montoRectificacionesSinOriginal } from './cabifyAjustes.js';
 
 const CLIENT_ID = process.env.CABIFY_CLIENT_ID || '23fabf6450d345f3abd39adef09082fe';
 const CLIENT_SECRET = process.env.CABIFY_CLIENT_SECRET || 'BfXWeP0BPIPEp1MV';
@@ -297,8 +298,9 @@ function applyServiceGroup(result, group) {
   if (!result || (group !== 'taxi' && group !== 'delivery')) return result;
 
   const journeys = (result.journeys || []).filter(j => getServiceGroup(j.vehicleType) === group);
+  const ajustes = (result.ajustes || []).filter(a => (a.serviceGroup || getServiceGroup(a.vehicleType)) === group);
   const passengerTotals = new Map();
-  let totalAmount = 0;
+  let totalAmount = montoRectificacionesSinOriginal(ajustes);
 
   journeys.forEach(j => {
     totalAmount += j.totalPEN;
@@ -318,6 +320,7 @@ function applyServiceGroup(result, group) {
   return {
     ...result,
     journeys,
+    ajustes,
     summary: {
       ...result.summary,
       totalAmount,
@@ -353,7 +356,7 @@ export async function getJourneysFromSupabase({ from, to }) {
     // Ordenar en memoria por fecha y hora descendente (ultrarrápido y determinista)
     data.sort((a, b) => new Date(b.start_at || 0) - new Date(a.start_at || 0));
 
-    const journeys = data.map(row => {
+    const todas = data.map(row => {
       const startAt = row.start_at || '';
       const endAt = row.end_at || '';
       const origin = row.origin || '';
@@ -383,8 +386,10 @@ export async function getJourneysFromSupabase({ from, to }) {
       };
     });
 
+    // Rectificaciones, ventas anuladas y ajustes en bloque de Cabify no son viajes: se separan para no contarlos
+    const { viajes: journeys, ajustes } = separarAjustesCabify(todas);
 
-    let totalAmount = 0;
+    let totalAmount = montoRectificacionesSinOriginal(ajustes);
     const passengerTotals = new Map();
 
     journeys.forEach(j => {
@@ -418,6 +423,7 @@ export async function getJourneysFromSupabase({ from, to }) {
 
     return {
       journeys,
+      ajustes,
       summary: {
         totalAmount,
         totalTrips,
@@ -635,7 +641,7 @@ async function syncSalesToSupabase({ from, to, currency = 'PEN', full = false })
   // 1. Lo que ya está guardado del período decide la ventana de consulta y qué ventas faltan completar
   const { data: stored, error: storedErr } = await supabase
     .from(CABIFY_TABLE)
-    .select('id, invoice_date, rider_name, vehicle_type')
+    .select('id, invoice_date, rider_name, vehicle_type, journey_id, start_at')
     .gte('invoice_date', from)
     .lte('invoice_date', to)
     .limit(5000);
@@ -649,7 +655,9 @@ async function syncSalesToSupabase({ from, to, currency = 'PEN', full = false })
   let earliestIncomplete = null;
   const repairLimit = shiftDate(new Date().toISOString().split('T')[0], -SYNC_REPAIR_DAYS);
   for (const r of storedRows) {
-    const incomplete = !r.vehicle_type || isGenericRiderName(r.rider_name);
+    // Las ventas sin viaje (rectificaciones y ajustes de Cabify) nunca tendrán tipo ni pasajero: no se reintentan
+    const sinViaje = !r.journey_id && !r.start_at;
+    const incomplete = !sinViaje && (!r.vehicle_type || isGenericRiderName(r.rider_name));
     if (!incomplete) completeIds.add(r.id);
     if (r.invoice_date && (!lastDate || r.invoice_date > lastDate)) lastDate = r.invoice_date;
     if (incomplete && r.invoice_date >= repairLimit && (!earliestIncomplete || r.invoice_date < earliestIncomplete)) {

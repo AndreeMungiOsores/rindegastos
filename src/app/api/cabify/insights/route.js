@@ -1,5 +1,6 @@
 import { getSupabaseAdmin, CABIFY_TABLE } from '../../../../lib/supabaseClient.js';
 import { getServiceGroup } from '../../../../lib/cabifyClient.js';
+import { sinAjustesCabify } from '../../../../lib/cabifyAjustes.js';
 
 export const dynamic = 'force-dynamic';
 
@@ -22,7 +23,7 @@ export async function GET(request) {
       const { data, error } = await supabase
         .from(CABIFY_TABLE)
         .select(
-          'id, ticket_code, start_at, end_at, rider_name, rider_email, origin, destination, charge_code, motivo, total_pen, currency, vehicle_type'
+          'id, ticket_code, start_at, end_at, rider_name, rider_email, origin, destination, charge_code, motivo, total_pen, currency, vehicle_type, journey_id, description'
         )
         .order('start_at', { ascending: true })
         .range(from, from + pageSize - 1);
@@ -39,6 +40,9 @@ export async function GET(request) {
       if (!data || data.length < pageSize) break;
       from += pageSize;
     }
+
+    // Rectificaciones y ajustes de facturación de Cabify no son viajes
+    allJourneys = sinAjustesCabify(allJourneys).map(({ journey_id, description, ...viaje }) => viaje);
 
     if (group === 'taxi' || group === 'delivery') {
       allJourneys = allJourneys.filter(j => getServiceGroup(j.vehicle_type) === group);

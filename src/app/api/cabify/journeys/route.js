@@ -60,6 +60,7 @@ export async function GET(request) {
       period: { from, to },
       summary: result.summary,
       journeys: result.journeys,
+      ajustes: result.ajustes || [],
       isFallback: !!result.isFallback,
       fromSupabase: !!result.fromSupabase,
       isCurrentMonth,

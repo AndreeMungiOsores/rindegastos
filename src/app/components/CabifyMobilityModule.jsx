@@ -53,6 +53,7 @@ export default function CabifyMobilityModule({ group = 'taxi' }) {
 
   const [journeys, setJourneys] = useState([]);
   const [summary, setSummary] = useState(null);
+  const [ajustes, setAjustes] = useState([]); // rectificaciones y ajustes de facturación de Cabify (no son viajes)
 
   const [activeSubTab, setActiveSubTab] = useState('viajes'); // 'viajes' | 'estadisticas' | 'insights'
   const [allJourneys, setAllJourneys] = useState([]);
@@ -221,6 +222,7 @@ export default function CabifyMobilityModule({ group = 'taxi' }) {
       const newJourneys = data.journeys || [];
       setJourneys(newJourneys);
       setSummary(data.summary || null);
+      setAjustes(data.ajustes || []);
       if (data.lastSyncAt) {
         setLastSyncAt(data.lastSyncAt);
       }
@@ -1104,6 +1106,14 @@ export default function CabifyMobilityModule({ group = 'taxi' }) {
                           <span className="cabify-ticket-chip" title="Código de comprobante Cabify">
                             {j.ticketCode}
                           </span>
+                          {j.reemplazaA && (
+                            <span
+                              title={`Cabify reemitió este viaje con IGV. La venta original ${j.reemplazaA} quedó anulada y no cuenta.`}
+                              style={{ fontSize: '0.68rem', fontWeight: 700, color: '#0369A1', background: '#F0F9FF', border: '1px solid #BAE6FD', borderRadius: '4px', padding: '0.1rem 0.35rem', whiteSpace: 'nowrap', cursor: 'default' }}
+                            >
+                              Reemite {j.reemplazaA}
+                            </span>
+                          )}
                           {j.anomaly?.isAnomaly && (
                             <span
                               title={`⚠ Viaje sospechoso: ${j.anomaly.reason}`}
@@ -1142,6 +1152,48 @@ export default function CabifyMobilityModule({ group = 'taxi' }) {
               </table>
             )}
           </div>
+
+          {ajustes.length > 0 && (
+            <details style={{ margin: '0.75rem 0', border: '1px solid #BAE6FD', background: '#F0F9FF', borderRadius: '10px', padding: '0.6rem 0.9rem' }}>
+              <summary style={{ cursor: 'pointer', fontWeight: 700, color: '#0369A1', fontSize: '0.9rem' }}>
+                Ajustes de facturación de Cabify ({ajustes.length}) · no cuentan como viajes
+              </summary>
+              <p style={{ margin: '0.5rem 0', fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+                Cabify corrigió ventas emitidas sin IGV: anuló la venta original con una rectificación y la reemitió con otra serie. Aquí se muestran aparte para no duplicar viajes ni sumar montos negativos; los totales ya los consideran.
+              </p>
+              <div style={{ overflowX: 'auto' }}>
+                <table className="cabify-table" aria-label="Ajustes de facturación de Cabify">
+                  <thead>
+                    <tr>
+                      <th scope="col">Comprobante</th>
+                      <th scope="col">Tipo</th>
+                      <th scope="col">Detalle</th>
+                      <th scope="col" style={{ textAlign: 'right' }}>Monto</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {ajustes.map(a => {
+                      const t = a.ajuste?.tipo;
+                      const etiqueta = t === 'rectificacion' ? 'Rectificación' : t === 'anulada' ? 'Venta anulada' : 'Ajuste en bloque';
+                      const detalle = t === 'rectificacion'
+                        ? `Anula la venta ${a.ajuste.rectifica || '(otra)'}${a.ajuste.conOriginal ? '' : ' de otro período'}`
+                        : t === 'anulada'
+                          ? `Anulada por ${a.ajuste.rectificadaPor}${a.riderName && a.riderName !== 'Colaborador Cabify' ? ` · ${a.riderName}` : ''}`
+                          : 'Anula y reemplaza varias ventas sin IGV juntas (se compensa con su reemisión)';
+                      return (
+                        <tr key={a.id}>
+                          <td><span className="cabify-ticket-chip">{a.ticketCode}</span></td>
+                          <td>{etiqueta}</td>
+                          <td style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>{detalle}</td>
+                          <td style={{ textAlign: 'right', fontWeight: 600 }}>S/ {a.totalPEN.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </details>
+          )}
 
           {/* Paginación */}
           {filteredJourneys.length > 0 && (
