@@ -45,6 +45,8 @@ export default function RindeViajesModule() {
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState(null);
   const [expanded, setExpanded] = useState({});
+  const [descargando, setDescargando] = useState(null); // id del viaje cuya planilla se está generando
+  const [avisoPlanilla, setAvisoPlanilla] = useState(null);
   const [imgState, setImgState] = useState('idle'); // idle | loading | error
 
   const load = useCallback(async (manual = false) => {
@@ -115,6 +117,37 @@ export default function RindeViajesModule() {
   const pagina = filtrados.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
   const hayFiltros = search || estadoFilter !== 'ALL' || categoriaFilter !== 'ALL' || colabFilter !== 'ALL' || soloExceso || soloSinComprobante;
   const limpiar = () => { setSearch(''); setEstadoFilter('ALL'); setCategoriaFilter('ALL'); setColabFilter('ALL'); setSoloExceso(false); setSoloSinComprobante(false); };
+
+  // Taxis (no rechazados) por viaje: son los que van en la planilla de movilidad
+  const taxisPorViaje = useMemo(() => {
+    const m = new Map();
+    for (const g of gastos) if (g.origenCodigo === 683480003 && g.estado !== 'Rechazado') m.set(g.viajeId, (m.get(g.viajeId) || 0) + 1);
+    return m;
+  }, [gastos]);
+
+  const descargarPlanilla = async (viaje) => {
+    setDescargando(viaje.id);
+    setAvisoPlanilla(null);
+    try {
+      const res = await fetch(`/api/rindeviajes/planilla?viajeId=${viaje.id}`);
+      if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || 'No se pudo generar la planilla');
+      const nombre = res.headers.get('Content-Disposition')?.match(/filename="([^"]+)"/)?.[1] || 'Planilla_Movilidad.xlsx';
+      const avisos = decodeURIComponent(res.headers.get('X-Planilla-Avisos') || '');
+      const url = URL.createObjectURL(await res.blob());
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = nombre;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      if (avisos) setAvisoPlanilla(`Planilla de ${viaje.colaborador} descargada con observaciones: ${avisos}`);
+    } catch (err) {
+      setAvisoPlanilla(err.message);
+    } finally {
+      setDescargando(null);
+    }
+  };
 
   const tabBtn = (id, label, icon) => (
     <button type="button" role="tab" aria-selected={subTab === id} className={`subtab-btn ${subTab === id ? 'active' : ''}`} onClick={() => setSubTab(id)}>
@@ -328,6 +361,12 @@ export default function RindeViajesModule() {
         )}
 
         {/* ── VIAJES Y PRESUPUESTO ── */}
+        {subTab === 'viajes' && avisoPlanilla && (
+          <div role="status" style={{ margin: '0 0 0.5rem', padding: '0.6rem 0.9rem', borderRadius: '8px', border: '1px solid #FCD34D', background: '#FEF3C7', color: '#92400E', fontSize: '0.85rem' }}>
+            {avisoPlanilla}
+          </div>
+        )}
+
         {subTab === 'viajes' && (
           <div className="cabify-table-container" style={{ marginTop: '0.25rem' }}>
             {loading ? (
@@ -346,6 +385,7 @@ export default function RindeViajesModule() {
                     <th scope="col" style={{ width: 120, textAlign: 'right' }}>Presupuesto</th>
                     <th scope="col" style={{ width: 120, textAlign: 'right' }}>Gastado</th>
                     <th scope="col" style={{ width: 190 }}>Saldo</th>
+                    <th scope="col" style={{ width: 150, textAlign: 'center' }}>Movilidad</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -379,6 +419,21 @@ export default function RindeViajesModule() {
                             <div style={{ fontWeight: 700, color: v.saldo < 0 ? '#B91C1C' : 'var(--navy-900)' }}>S/ {money(v.saldo)}</div>
                             <BudgetBar presupuesto={v.presupuesto} gastado={v.gastado} />
                           </td>
+                          <td style={{ textAlign: 'center' }}>
+                            {taxisPorViaje.get(v.id) ? (
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                disabled={descargando === v.id}
+                                onClick={(e) => { e.stopPropagation(); descargarPlanilla(v); }}
+                                title={`Descargar la planilla de movilidad en Excel (${taxisPorViaje.get(v.id)} ${taxisPorViaje.get(v.id) === 1 ? 'taxi' : 'taxis'})`}
+                              >
+                                {descargando === v.id ? 'Generando...' : 'Planilla Excel'}
+                              </button>
+                            ) : (
+                              <span className="rv-sub">Sin taxis</span>
+                            )}
+                          </td>
                         </tr>
                         {open && v.ciudades.map(c => (
                           <tr key={c.id} className="rv-city-row">
@@ -395,6 +450,7 @@ export default function RindeViajesModule() {
                               <div style={{ fontWeight: 600, color: c.saldo < 0 ? '#B91C1C' : 'var(--navy-900)' }}>S/ {money(c.saldo)}</div>
                               <BudgetBar presupuesto={c.presupuesto} gastado={c.gastado} />
                             </td>
+                            <td></td>
                           </tr>
                         ))}
                       </React.Fragment>

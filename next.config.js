@@ -6,6 +6,7 @@ const nextConfig = {
     outputFileTracingIncludes: {
       '/api/gastos': ['./node_modules/mupdf/dist/**/*'],
       '/api/cron/enrich-vouchers': ['./node_modules/mupdf/dist/**/*'],
+      '/api/rindeviajes/planilla': ['./src/lib/plantillas/**/*'],
     },
   },
   webpack: (config, { isServer }) => {
