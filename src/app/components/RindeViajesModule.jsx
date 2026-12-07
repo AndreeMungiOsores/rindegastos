@@ -329,13 +329,17 @@ export default function RindeViajesModule() {
                           <div className="rv-sub">{g.viajeCodigo ? `${g.viajeCodigo} · ` : ''}{g.ciudad}</div>
                         </td>
                         <td>{g.categoria}</td>
-                        <td style={{ textAlign: 'center' }}><Pill tone={g.sinComprobante ? 'warn' : 'neutral'}>{g.origen}</Pill></td>
+                        <td style={{ textAlign: 'center' }}>
+                          <Pill tone={g.sinComprobante ? 'warn' : 'neutral'}>{g.origen}</Pill>
+                          {g.sinComprobante && g.tieneImagen && <div className="rv-sub">Con foto de evidencia</div>}
+                        </td>
                         <td style={{ textAlign: 'center' }}><Pill tone={ESTADO_TONE[g.estado] || 'neutral'}>{g.estado}</Pill></td>
                         <td className="cabify-td-amount" style={{ textAlign: 'right' }}>
                           <span className="cabify-amount-val">S/ {money(g.monto)}</span>
                           <div className="rv-flags">
                             {g.excedeSaldo && <Pill tone="bad" title="Este gasto superó el saldo disponible de la ciudad al registrarse">Excede saldo</Pill>}
                             {g.posibleDuplicado && <Pill tone="warn" title="Hay otro gasto del mismo colaborador con el mismo comprobante, o con igual proveedor, monto y fecha">Posible duplicado</Pill>}
+                            {g.faltaEvidencia && <Pill tone="bad" title="Gasto sin comprobante de S/ 50.00 o más que no trae foto de evidencia">Falta evidencia</Pill>}
                           </div>
                         </td>
                       </tr>
@@ -515,12 +519,13 @@ export default function RindeViajesModule() {
                   <span className="detail-label">Origen del registro</span>
                   <span className="detail-value">{selected.origen}</span>
                 </div>
-                {(selected.excedeSaldo || selected.posibleDuplicado) && (
+                {(selected.excedeSaldo || selected.posibleDuplicado || selected.faltaEvidencia) && (
                   <div className="cabify-detail-field">
                     <span className="detail-label">Alertas</span>
                     <span className="rv-flags" style={{ justifyContent: 'flex-start' }}>
                       {selected.excedeSaldo && <Pill tone="bad">Excede saldo</Pill>}
                       {selected.posibleDuplicado && <Pill tone="warn">Posible duplicado</Pill>}
+                      {selected.faltaEvidencia && <Pill tone="bad" title="Gasto sin comprobante de S/ 50.00 o más que no trae foto de evidencia">Falta evidencia</Pill>}
                     </span>
                   </div>
                 )}
@@ -538,19 +543,21 @@ export default function RindeViajesModule() {
                 )}
                 <div className="cabify-detail-field full-width">
                   <span className="detail-label">{selected.sinComprobante ? 'Respaldo' : selected.origenCodigo === 683480003 ? 'Firma' : 'Comprobante'}</span>
-                  {selected.sinComprobante ? (
-                    <span><Pill tone="warn">Sin comprobante</Pill> <span className="detail-value-sub">El colaborador registró monto y descripción a mano: no hay boleta, factura ni foto. Conviene revisarlo con más cuidado.</span></span>
-                  ) : !selected.tieneImagen ? (
-                    <div className="cabify-motive-empty"><span>Este gasto no tiene imagen guardada</span></div>
+                  {selected.sinComprobante && (
+                    <span><Pill tone="warn">Sin comprobante</Pill> <span className="detail-value-sub">El colaborador registró monto y descripción a mano: no hay boleta ni factura. Conviene revisarlo con más cuidado.</span></span>
+                  )}
+                  {!selected.tieneImagen ? (
+                    !selected.sinComprobante && <div className="cabify-motive-empty"><span>Este gasto no tiene imagen guardada</span></div>
                   ) : (
                     <>
+                      {selected.sinComprobante && <span className="detail-label" style={{ marginTop: '0.75rem' }}>Foto de evidencia</span>}
                       {imgState === 'loading' && <span className="detail-value-sub">Cargando imagen...</span>}
                       {imgState === 'error' && <span className="detail-value-sub" style={{ color: '#B91C1C' }}>No se pudo cargar la imagen.</span>}
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
                         key={selected.id}
                         src={`/api/rindeviajes/imagen?id=${selected.id}`}
-                        alt={`Comprobante de ${selected.proveedor || 'gasto'}`}
+                        alt={selected.sinComprobante ? `Foto de evidencia: ${selected.comentario || 'gasto sin comprobante'}` : `Comprobante de ${selected.proveedor || 'gasto'}`}
                         className="rv-voucher"
                         style={{ display: imgState === 'error' ? 'none' : 'block' }}
                         onLoad={() => setImgState('ok')}

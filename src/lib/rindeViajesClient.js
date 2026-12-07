@@ -13,7 +13,8 @@ const ESTADO_VIAJE = { 683480000: 'Disponible', 683480001: 'Finalizado' };
 const APROBACION_VIAJE = { 683480000: 'Pendiente de aprobación', 683480001: 'Aprobado', 683480002: 'Rechazado' };
 const ESTADO_GASTO = { 683480000: 'Pendiente', 683480001: 'Aprobado', 683480002: 'Rechazado' };
 const ORIGEN_GASTO = { 683480000: 'Foto', 683480001: 'PDF', 683480002: 'Captura Yape/Plin', 683480003: 'Formulario Taxi', 683480004: 'Cierre de viaje', 683480005: 'Sin comprobante' };
-const ORIGEN_SIN_COMPROBANTE = 683480005; // Alimentación sin boleta/factura/foto: el colaborador escribe monto y descripción
+const ORIGEN_SIN_COMPROBANTE = 683480005; // Alimentación sin boleta ni factura: el colaborador escribe monto y descripción; la imagen, si hay, es solo foto de evidencia
+const MONTO_EVIDENCIA_OBLIGATORIA = 50; // S/: desde este monto la app exige la foto de evidencia
 
 const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const isGuid = (v) => GUID_RE.test(String(v || ''));
@@ -145,6 +146,7 @@ export async function getRindeViajesData() {
       motivoRechazo: g.rin_motivorechazo || '',
       fechaAprobacion: dateOnly(g.rin_fechaaprobacion),
       tieneImagen: !!g.rin_imagenid,
+      faltaEvidencia: g.rin_origen === ORIGEN_SIN_COMPROBANTE && !g.rin_imagenid && round2(g.rin_monto) >= MONTO_EVIDENCIA_OBLIGATORIA,
       viajeId: g._rin_viajeid_value || null,
       viajeCodigo: viaje?.rin_codigo || '',
       viajeNombre: viaje?.rin_nombre || 'Sin viaje',
