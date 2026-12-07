@@ -302,7 +302,6 @@ export default function RindeViajesModule() {
                       <th scope="col" style={{ minWidth: 240 }}>Proveedor / Comprobante</th>
                       <th scope="col" style={{ width: 200 }}>Viaje · Ciudad</th>
                       <th scope="col" style={{ width: 130 }}>Categoría</th>
-                      <th scope="col" style={{ width: 130, textAlign: 'center' }}>Origen</th>
                       <th scope="col" style={{ width: 110, textAlign: 'center' }}>Estado</th>
                       <th scope="col" style={{ width: 150, textAlign: 'right' }}>Monto (S/)</th>
                     </tr>
@@ -323,16 +322,13 @@ export default function RindeViajesModule() {
                         <td>
                           <span className="cell-ellipsis" title={g.proveedor}>{g.proveedor || '—'}</span>
                           <div className="rv-sub" title={g.sinComprobante ? g.comentario : undefined}>{g.sinComprobante ? (g.comentario || 'Sin descripción') : (<>{g.ruc ? `RUC ${g.ruc}` : 'Sin RUC'}{g.comprobante ? ` · ${g.comprobante}` : ''}</>)}</div>
+                          {g.sinComprobante && g.tieneImagen && <div className="rv-sub">Con foto de evidencia</div>}
                         </td>
                         <td>
                           <span className="cell-ellipsis" title={g.viajeNombre} style={{ maxWidth: 190 }}>{g.viajeNombre}</span>
                           <div className="rv-sub">{g.viajeCodigo ? `${g.viajeCodigo} · ` : ''}{g.ciudad}</div>
                         </td>
                         <td>{g.categoria}</td>
-                        <td style={{ textAlign: 'center' }}>
-                          <Pill tone={g.sinComprobante ? 'warn' : 'neutral'}>{g.origen}</Pill>
-                          {g.sinComprobante && g.tieneImagen && <div className="rv-sub">Con foto de evidencia</div>}
-                        </td>
                         <td style={{ textAlign: 'center' }}><Pill tone={ESTADO_TONE[g.estado] || 'neutral'}>{g.estado}</Pill></td>
                         <td className="cabify-td-amount" style={{ textAlign: 'right' }}>
                           <span className="cabify-amount-val">S/ {money(g.monto)}</span>

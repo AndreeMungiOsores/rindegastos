@@ -3567,14 +3567,14 @@ export default function AdminDashboard({ onLogout }) {
                         const maxVal = Math.ceil(rawMax / 1000) * 1000 || 1000;
                         const ticks = [maxVal, maxVal * 0.75, maxVal * 0.5, maxVal * 0.25, 0];
                         const N = analyticsData.byMonth.length;
-                        const plotWidth = 430;
+                        const plotWidth = Math.max(430, N * 40); // 40 por mes como mínimo para que las etiquetas no se solapen
                         const plotHeight = 170;
                         const marginLeft = 75;
                         const marginTop = 20;
 
                         return (
                           <div className="svg-chart-wrapper">
-                            <svg viewBox="0 0 520 220" preserveAspectRatio="xMidYMid meet">
+                            <svg viewBox={`0 0 ${marginLeft + plotWidth + 15} 226`} preserveAspectRatio="xMidYMid meet">
                               <defs>
                                 <linearGradient id="barGradient" x1="0" y1="0" x2="0" y2="1">
                                   <stop offset="0%" stopColor="#132840" />
@@ -3621,7 +3621,7 @@ export default function AdminDashboard({ onLogout }) {
 
                                 // Formato corto para etiqueta del mes (ej. "Abril 2026" -> "Abr 2026")
                                 const labelParts = m.label.split(' ');
-                                const shortLabel = labelParts.length === 2 ? `${labelParts[0].substring(0, 3)} ${labelParts[1]}` : m.label;
+                                const [monthLabel, yearLabel] = labelParts.length === 2 ? [labelParts[0].substring(0, 3), labelParts[1]] : [m.label, ''];
 
                                 return (
                                   <g key={m.key}>
@@ -3655,13 +3655,14 @@ export default function AdminDashboard({ onLogout }) {
                                     {/* Etiqueta del Eje X */}
                                     <text
                                       x={centerX}
-                                      y="212"
+                                      y="207"
                                       textAnchor="middle"
                                       fontSize="10"
                                       fontWeight="600"
                                       fill="#475569"
                                     >
-                                      {shortLabel}
+                                      <tspan x={centerX}>{monthLabel}</tspan>
+                                      <tspan x={centerX} dy="12" fontSize="9" fill="#64748b">{yearLabel}</tspan>
                                     </text>
                                   </g>
                                 );
@@ -4271,14 +4272,14 @@ export default function AdminDashboard({ onLogout }) {
                         const maxVal = Math.ceil(rawMax / 1000) * 1000 || 1000;
                         const ticks = [maxVal, maxVal * 0.75, maxVal * 0.5, maxVal * 0.25, 0];
                         const N = buzonAnalyticsData.byMonth.length;
-                        const plotWidth = 430;
+                        const plotWidth = Math.max(430, N * 40); // 40 por mes como mínimo para que las etiquetas no se solapen
                         const plotHeight = 170;
                         const marginLeft = 75;
                         const marginTop = 20;
 
                         return (
                           <div className="svg-chart-wrapper">
-                            <svg viewBox="0 0 520 220" preserveAspectRatio="xMidYMid meet">
+                            <svg viewBox={`0 0 ${marginLeft + plotWidth + 15} 226`} preserveAspectRatio="xMidYMid meet">
                               <defs>
                                 <linearGradient id="buzonBarGradient" x1="0" y1="0" x2="0" y2="1">
                                   <stop offset="0%" stopColor="#2563eb" />
@@ -4323,7 +4324,7 @@ export default function AdminDashboard({ onLogout }) {
                                 const barY = marginTop + plotHeight - barHeight;
 
                                 const labelParts = m.label.split(' ');
-                                const shortLabel = labelParts.length === 2 ? `${labelParts[0].substring(0, 3)} ${labelParts[1]}` : m.label;
+                                const [monthLabel, yearLabel] = labelParts.length === 2 ? [labelParts[0].substring(0, 3), labelParts[1]] : [m.label, ''];
 
                                 return (
                                   <g key={m.key}>
@@ -4355,13 +4356,14 @@ export default function AdminDashboard({ onLogout }) {
 
                                     <text
                                       x={centerX}
-                                      y="212"
+                                      y="207"
                                       textAnchor="middle"
                                       fontSize="10"
                                       fontWeight="600"
                                       fill="#475569"
                                     >
-                                      {shortLabel}
+                                      <tspan x={centerX}>{monthLabel}</tspan>
+                                      <tspan x={centerX} dy="12" fontSize="9" fill="#64748b">{yearLabel}</tspan>
                                     </text>
                                   </g>
                                 );
