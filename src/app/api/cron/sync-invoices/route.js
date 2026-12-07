@@ -5,6 +5,7 @@ import { fetchUnreadInvoiceEmails, markEmailAsRead } from '../../../../lib/graph
 import { createExpense, getExpenses, uploadFileToExpense, updateExpense, deleteExpense } from '../../../../lib/dataverseClient.js';
 import { extractInvoiceFromBuffer, extractInvoiceFromXml, formatProviderMetadataTag } from '../../../../lib/invoiceExtractor.js';
 import { resolveVendorFromEmail } from '../../../../lib/vendorAreaMatcher.js';
+import { tipoDeConstanciaEnPdf } from '../../../../lib/constanciaPago.js';
 
 export async function GET() {
   return await handleInvoiceSync();
@@ -221,6 +222,14 @@ async function handleInvoiceSync() {
             });
             continue;
           }
+
+        // Constancias de pago (detracción, transferencia): no son comprobantes. Un PDF con XML sí es comprobante.
+        const constancia = item.xmlContent ? null : await tipoDeConstanciaEnPdf(item.pdfBuffer);
+        if (constancia) {
+          console.log(`[InvoiceCronSync] "${item.pdfFileName}" es una constancia de ${constancia}: se ignora.`);
+          skippedInvoices.push({ subject: item.subject, reason: `Constancia de ${constancia} ignorada (${item.pdfFileName})` });
+          continue;
+        }
 
         console.log(`[InvoiceCronSync] Procesando factura "${item.pdfFileName}" del correo "${item.subject}" de ${item.senderName}...`);
 

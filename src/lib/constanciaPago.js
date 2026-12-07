@@ -1,0 +1,42 @@
+// Las constancias de pago (depósito de detracción SUNAT, transferencia bancaria) no son comprobantes:
+// el buzón de proveedores las ignora. Si se registraran, repetirían el importe de la factura que ya está cargada.
+// La detección usa el texto del PDF; una constancia escaneada (sin texto) no se reconoce.
+
+const normalizar = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/\s+/g, ' ');
+
+// Si el documento se titula como comprobante fiscal, nunca se trata como constancia (muchas facturas mencionan la detracción)
+const ES_COMPROBANTE = /(FACTURA|BOLETA)( DE VENTA)? ELECTRONICA|BOLETA DE VENTA|NOTA DE (CREDITO|DEBITO)|\bINVOICE\b/;
+
+/**
+ * @param {string} texto - Texto del documento
+ * @returns {'detraccion'|'transferencia'|null}
+ */
+export function tipoDeConstanciaPago(texto) {
+  const t = normalizar(texto);
+  if (!t || ES_COMPROBANTE.test(t)) return null;
+
+  // Constancia de depósito de detracciones (SPOT)
+  if (/CONSTANCIA DE DEPOSITO/.test(t) && /NUMERO DE CONSTANCIA/.test(t)) return 'detraccion';
+
+  // Voucher bancario: número de operación + cuenta desde la que se pagó
+  if (/(NUMERO|N[°º.]|CODIGO) (DE )?OPERACION/.test(t) && /CUENTA (DE )?(CARGO|ORIGEN)/.test(t)) return 'transferencia';
+
+  return null;
+}
+
+/** Lee el texto de las primeras páginas del PDF y dice si es una constancia de pago. Ante cualquier error, null (se procesa normal). */
+export async function tipoDeConstanciaEnPdf(buffer) {
+  if (!buffer?.length) return null;
+  try {
+    const mupdf = await import('mupdf');
+    const doc = mupdf.Document.openDocument(buffer, 'application/pdf');
+    let texto = '';
+    for (let i = 0; i < Math.min(doc.countPages(), 2); i++) {
+      texto += `${doc.loadPage(i).toStructuredText().asText()}\n`;
+    }
+    return tipoDeConstanciaPago(texto);
+  } catch (error) {
+    console.warn('[ConstanciaPago] No se pudo leer el PDF:', error.message);
+    return null;
+  }
+}
