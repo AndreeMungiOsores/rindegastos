@@ -2086,6 +2086,9 @@ export default function AdminDashboard({ onLogout }) {
       if (activeExpense.cr168_fechadelgasto !== undefined && activeExpense.cr168_fechadelgasto !== '') {
         formData.append('cr168_fechadelgasto', activeExpense.cr168_fechadelgasto);
       }
+      if (activeExpense.cr168_fecha) {
+        formData.append('cr168_fecha', String(activeExpense.cr168_fecha).split('T')[0]);
+      }
       if (activeExpense.cr168_montototalincluyendoigv !== undefined && activeExpense.cr168_montototalincluyendoigv !== '') {
         formData.append('cr168_montototalincluyendoigv', activeExpense.cr168_montototalincluyendoigv);
       }
@@ -5592,6 +5595,13 @@ export default function AdminDashboard({ onLogout }) {
                     )}
                   </div>
 
+                  {(() => {
+                    // Facturas de proveedor (buzón): además de la emisión llevan fecha de vencimiento
+                    const esFacturaProveedor = Boolean(
+                      (activeExpense.cr168_detalle && (activeExpense.cr168_detalle.includes('[Factura Correo]') || activeExpense.cr168_detalle.includes('[SPOT:'))) ||
+                      activeExpense.cr168_fecha
+                    );
+                    return (
                   <div className="detail-section">
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1rem', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.5rem' }}>
                       <h3 style={{ margin: 0, borderBottom: 'none', paddingBottom: 0 }}>Información del Comprobante</h3>
@@ -5623,7 +5633,7 @@ export default function AdminDashboard({ onLogout }) {
                     {isEditingComprobante ? (
                       <>
                         <div className="info-row" style={{ marginBottom: '0.85rem' }}>
-                          <span className="info-label">Fecha del Gasto</span>
+                          <span className="info-label">{esFacturaProveedor ? 'Fecha del Gasto (Emisión)' : 'Fecha del Gasto'}</span>
                           <input
                             type="date"
                             className="form-input"
@@ -5631,6 +5641,17 @@ export default function AdminDashboard({ onLogout }) {
                             onChange={(e) => setActiveExpense(prev => ({ ...prev, cr168_fechadelgasto: e.target.value }))}
                           />
                         </div>
+                        {esFacturaProveedor && (
+                          <div className="info-row" style={{ marginBottom: '0.85rem' }}>
+                            <span className="info-label">Fecha de Vencimiento</span>
+                            <input
+                              type="date"
+                              className="form-input"
+                              value={getProviderInvoiceFinancials(activeExpense).fechaVencimiento || ''}
+                              onChange={(e) => setActiveExpense(prev => ({ ...prev, cr168_fecha: e.target.value }))}
+                            />
+                          </div>
+                        )}
                         <div className="info-row" style={{ marginBottom: '0.85rem' }}>
                           <span className="info-label">Comercio</span>
                           <input
@@ -5703,9 +5724,15 @@ export default function AdminDashboard({ onLogout }) {
                     ) : (
                       <>
                         <div className="info-row">
-                          <span className="info-label">Fecha del Gasto</span>
+                          <span className="info-label">{esFacturaProveedor ? 'Fecha del Gasto (Emisión)' : 'Fecha del Gasto'}</span>
                           <span className="info-value">{formatDisplayDate(activeExpense.cr168_fechadelgasto)}</span>
                         </div>
+                        {esFacturaProveedor && (
+                          <div className="info-row">
+                            <span className="info-label">Fecha de Vencimiento</span>
+                            <span className="info-value">{formatDisplayDate(getProviderInvoiceFinancials(activeExpense).fechaVencimiento) || 'No especificada'}</span>
+                          </div>
+                        )}
                         <div className="info-row">
                           <span className="info-label">Comercio</span>
                           <span className="info-value">{activeExpense.cr168_nombredelcomercio || 'S/D'}</span>
@@ -5738,6 +5765,8 @@ export default function AdminDashboard({ onLogout }) {
                       </>
                     )}
                   </div>
+                    );
+                  })()}
 
                   {/* ── Desglose Tributario IA — solo si ya fue procesado ── */}
                   {(activeExpense.cr168_tasa_igv != null ||

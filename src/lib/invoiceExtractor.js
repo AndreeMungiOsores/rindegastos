@@ -21,8 +21,8 @@ Reglas estrictas:
    - documento_referencia: solo para notas de crédito/débito, serie y número del comprobante que modifica o rectifica (ej. "FFL1-0003067"); null en los demás casos.
 7. fecha_emision: formato "YYYY-MM-DD".
 8. fecha_vencimiento: formato "YYYY-MM-DD".
-   - Si el comprobante especifica fecha de vencimiento, cuotas a crédito o días de crédito, extrae esa fecha exacta.
-   - Si es al contado, no tiene crédito o es pago inmediato/suscripción, fecha_vencimiento DEBE SER IGUAL a fecha_emision.
+   - Si el comprobante imprime una fecha de vencimiento (campo "Fecha de Vencimiento", "Vence", "Due date"), cuotas a crédito o días de crédito, extrae esa fecha exacta. Esa fecha impresa manda SIEMPRE, aunque la forma de pago diga "Contado" (hay proveedores que ponen "Contado" y a la vez un vencimiento posterior a la emisión).
+   - Solo si el comprobante NO imprime ninguna fecha de vencimiento y es al contado, pago inmediato o suscripción, fecha_vencimiento DEBE SER IGUAL a fecha_emision.
 9. moneda: "PEN" o "USD".
 10. total_factura: número float positivo del importe total a pagar (incluyendo impuestos). Es 0.00 solo en notas de crédito de corrección de descripción (ver es_correccion_descripcion).
 11. base_gravada: número float del valor venta / operaciones gravadas afectas a IGV. Si no aplica IGV (inafecto/exterior), puede ser 0 o igual al total.
@@ -388,7 +388,7 @@ export function extractInvoiceFromXml(xmlStr) {
     }
 
     // Fecha Vencimiento
-    const dueDate = extractTag('PaymentDueDate') || issueDate;
+    const dueDate = extractTag('PaymentDueDate') || extractTag('DueDate') || issueDate;
 
     // Detracciones y SPOT en XML
     let aplicaDetraccion = false;

@@ -324,6 +324,9 @@ export async function PATCH(request) {
       if (cr168_rucdelcomercioRaw !== null) updateData.cr168_rucdelcomercio = cr168_rucdelcomercioRaw;
       if (cr168_numerodecomprobanteRaw !== null) updateData.cr168_numerodecomprobante = cr168_numerodecomprobanteRaw;
       if (cr168_fechadelgastoRaw !== null && cr168_fechadelgastoRaw !== '') updateData.cr168_fechadelgasto = cr168_fechadelgastoRaw;
+      // Fecha de vencimiento de la factura (misma hora que guarda la sincronización del buzón)
+      const fechaVencRaw = formData.get('cr168_fecha');
+      if (fechaVencRaw && /^\d{4}-\d{2}-\d{2}$/.test(String(fechaVencRaw))) updateData.cr168_fecha = `${fechaVencRaw}T05:00:00Z`;
       if (cr168_montototalincluyendoigvRaw !== null && cr168_montototalincluyendoigvRaw !== '') {
         const parsedAmount = parseFloat(cr168_montototalincluyendoigvRaw);
         if (!isNaN(parsedAmount)) {
