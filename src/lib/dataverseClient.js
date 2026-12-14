@@ -117,6 +117,23 @@ export async function getExpense(id) {
 }
 
 /**
+ * Registros que ya tienen un PDF del buzón con ese nombre: por el nombre en el detalle o en la columna del archivo.
+ * Consulta filtrada (no descarga toda la tabla): sirve para ver lo que otra sincronización creó mientras esta corría.
+ * @param {string} fileName - Nombre original del PDF
+ * @returns {Promise<Array<{id: string, createdon: string}>>}
+ */
+export async function findExpensesByPdfName(fileName) {
+  const name = String(fileName || '').trim();
+  if (!name) return [];
+  const esc = (s) => s.replace(/'/g, "''");
+  // Mismo saneado que usa uploadFileToExpense, que es como queda el nombre en la columna del archivo
+  const saneado = name.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-zA-Z0-9._-]/g, '_');
+  const filter = `contains(cr168_detalle,'${esc(name)}') or cr168_voucher_propina_name eq '${esc(saneado)}'`;
+  const result = await request('GET', `cr168_reportedegastoses?$select=cr168_reportedegastosid,createdon&$filter=${encodeURIComponent(filter)}`);
+  return (result.value || []).map(r => ({ id: r.cr168_reportedegastosid, createdon: r.createdon }));
+}
+
+/**
  * Crea un nuevo registro de reporte de gastos en Dataverse.
  * @param {Object} expenseData - Datos del nuevo gasto
  * @returns {Promise<Object>} El gasto creado con su ID en Dataverse

@@ -6,6 +6,7 @@ import { createExpense, getExpenses, uploadFileToExpense, updateExpense, deleteE
 import { extractInvoiceFromBuffer, extractInvoiceFromXml, formatProviderMetadataTag } from '../../../../lib/invoiceExtractor.js';
 import { resolveVendorFromEmail } from '../../../../lib/vendorAreaMatcher.js';
 import { tipoDeConstanciaEnPdf } from '../../../../lib/constanciaPago.js';
+import { pdfYaRegistrado, esCopiaPosterior } from '../../../../lib/buzonConcurrencia.js';
 
 export async function GET() {
   return await handleInvoiceSync();
@@ -243,10 +244,16 @@ async function handleInvoiceSync() {
 
         const assignedVendor = resolveVendorFromEmail(item.senderEmail);
 
-        const baseDetalleInicial = `[Factura Correo] ${item.subject}\nArchivo: ${item.pdfFileName}${item.xmlFileName ? ` (XML: ${item.xmlFileName})` : ''}\nRemitente: ${item.senderEmail}`.trim();
-        const safeDetalle = baseDetalleInicial.length > 380 
-          ? baseDetalleInicial.substring(0, 380) 
-          : baseDetalleInicial;
+        // Si otra sincronización que corre a la vez ya registró este PDF, no se crea otro
+        if (await pdfYaRegistrado(item.pdfFileName)) {
+          console.log(`[InvoiceCronSync] "${item.pdfFileName}" ya fue registrado por otra sincronización en curso: se omite.`);
+          skippedInvoices.push({ subject: item.subject, reason: `Ya registrado por otra sincronización (${item.pdfFileName})` });
+          continue;
+        }
+
+        // Si el asunto es muy largo se recorta el asunto, no el nombre del archivo (con él se detectan los duplicados)
+        const restoDetalle = `\nArchivo: ${item.pdfFileName}${item.xmlFileName ? ` (XML: ${item.xmlFileName})` : ''}\nRemitente: ${item.senderEmail}`;
+        const safeDetalle = `${`[Factura Correo] ${item.subject}`.substring(0, Math.max(40, 380 - restoDetalle.length))}${restoDetalle}`.trim().substring(0, 380);
 
         const newExpensePayload = {
           cr168_vendedor: assignedVendor,
@@ -267,6 +274,19 @@ async function handleInvoiceSync() {
         }
 
         console.log(`[InvoiceCronSync] Gasto registrado exitosamente en Dataverse con ID: ${expenseId} (Vendedor: ${assignedVendor})`);
+
+        // Dos sincronizaciones a la vez pueden crear el mismo PDF: se queda el registro más antiguo y este se descarta antes de gastar IA
+        const carrera = await esCopiaPosterior(expenseId, item.pdfFileName);
+        if (carrera.esCopia) {
+          try {
+            await deleteExpense(expenseId);
+            console.log(`[InvoiceCronSync] "${item.pdfFileName}" ya lo había creado otra sincronización (${carrera.originalId}): se descartó la copia ${expenseId}.`);
+            skippedInvoices.push({ subject: item.subject, reason: `Copia de una sincronización simultánea (${item.pdfFileName})` });
+            continue;
+          } catch (delErr) {
+            console.warn(`[InvoiceCronSync] No se pudo eliminar la copia ${expenseId}:`, delErr.message);
+          }
+        }
 
         // Subir factura PDF del emisor a cr168_voucher_propina (resguardo de factura fiscal para proveedores)
         if (item.pdfBuffer && item.pdfBuffer.length > 0) {
