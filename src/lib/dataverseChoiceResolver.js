@@ -26,8 +26,13 @@ export const DATAVERSE_TIPO_GASTO_MAP = Object.freeze({
   '553050001': 'Atención al personal',
   '553050002': 'Representación',
   '553050003': 'Activación',
-  '553050004': 'Movilidad'
+  '553050004': 'Movilidad',
+  '553050005': 'Envío'
 });
+
+/** Tipo de gasto "Envío": solo trae la factura (sin detalle, doctor, clínica, marcas ni evidencia) y tiene pestaña propia. */
+export const TIPO_GASTO_ENVIO = 553050005;
+export const esGastoEnvio = (expense) => Number(expense?.cr168_tipodegasto) === TIPO_GASTO_ENVIO;
 
 /**
  * Diccionario oficial de Estados en Dataverse (cr168_estado - Picklist)

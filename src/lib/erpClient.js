@@ -22,9 +22,11 @@ export function getCompanyCode(empresaNombre) {
 /**
  * Mapeo de tipo de gasto hacia la codificación de Sea Fácil:
  * REP (Representación), ATP (Atención al personal), ACT (Activación), MOV (Movilidad), BCO (Bancos), GEN (General)
+ * "Envío" devuelve null: contabilidad todavía no definió su código ni su cuenta, y no debe entrar al ERP como GEN.
  */
 export function getExpenseTypeCode(tipoGasto) {
   const norm = (tipoGasto || '').toUpperCase();
+  if (norm.includes('ENVÍO') || norm.includes('ENVIO')) return null;
   if (norm.includes('REPRESENTACI')) return 'REP';
   if (norm.includes('ATENCI') || norm.includes('PERSONAL')) return 'ATP';
   if (norm.includes('ACTIVACI') || norm.includes('MARCA')) return 'ACT';
@@ -183,6 +185,9 @@ export function formatExpenseToErpPayload(expense, { hasXml = false } = {}) {
   }
 
   const tipoGastoCode = getExpenseTypeCode(formatTipoGasto(expense));
+  if (!tipoGastoCode) {
+    throw new Error(`El tipo de gasto "${formatTipoGasto(expense)}" todavía no tiene código en Sea Fácil (pendiente de contabilidad). No se envió al ERP.`);
+  }
 
   // Resolver DNI del colaborador desde la tabla de nómina
   const colaboradorNombre = expense.cr168_vendedor || '';

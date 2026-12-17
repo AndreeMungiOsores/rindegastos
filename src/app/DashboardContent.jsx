@@ -6,7 +6,7 @@ import { parseProviderMetadataTag, getExpenseDocumentKind, getDocumentKindLabel,
 import { getAmountAlert } from '../lib/iaAmountAlert.js';
 import { buildLoanSlots, splitEqualCents, validateCustomAmounts, toCents } from '../lib/loanSchedule.js';
 import { buildDuplicateIndex, describirDuplicados } from '../lib/duplicadosGastos.js';
-import { formatMarca, formatTipoGasto } from '../lib/dataverseChoiceResolver.js';
+import { formatMarca, formatTipoGasto, esGastoEnvio } from '../lib/dataverseChoiceResolver.js';
 import CabifyMobilityModule from './components/CabifyMobilityModule';
 import CxcModule from './components/CxcModule';
 import RindeViajesModule from './components/RindeViajesModule';
@@ -330,7 +330,7 @@ export default function AdminDashboard({ onLogout }) {
   // Solo en memoria: se mantiene al cambiar de módulo, pero se pide de nuevo al recargar la página o abrir otra pestaña.
   const [prestamosDesbloqueado, setPrestamosDesbloqueado] = useState(false);
   const [cabifyMenuOpen, setCabifyMenuOpen] = useState(false);
-  const [rindegastosSubTab, setRindegastosSubTab] = useState('tabla'); // 'tabla' | 'estadisticas'
+  const [rindegastosSubTab, setRindegastosSubTab] = useState('tabla'); // 'tabla' | 'estadisticas' | 'envios'
   const [buzonSubTab, setBuzonSubTab] = useState('tabla'); // 'tabla' | 'notas' | 'estadisticas'
   // Meses elegidos ('YYYY-MM') en el bloque "Gastos por Equipo / Área" de las estadísticas de RindeGastos; vacío = total general
   const [areaMonths, setAreaMonths] = useState([]);
@@ -345,6 +345,7 @@ export default function AdminDashboard({ onLogout }) {
     return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey); };
   }, [areaMenuOpen]);
   const isBuzonView = activeModule === 'buzon';
+  const isEnviosView = activeModule === 'rindegastos' && rindegastosSubTab === 'envios';
   const [prestamosSubTab, setPrestamosSubTab] = useState('tabla'); // 'tabla' | 'estadisticas'
   const sidebarCollapsed = false;
 
@@ -679,6 +680,19 @@ export default function AdminDashboard({ onLogout }) {
   };
 
   // Enviar un comprobante a Sea Fácil vía API
+  // Al entrar o salir de Gastos Envíos se limpian los filtros por persona y estado: la lista de origen es otra
+  const cambiarSubTabRindegastos = (destino) => {
+    if ((destino === 'envios') !== (rindegastosSubTab === 'envios')) {
+      setVendedorFilter('');
+      setEquipoFilter('');
+      setEmpresaFilter('');
+      setEstadoFilter('');
+      setAprobadoFilter('');
+    }
+    setRindegastosSubTab(destino);
+    setSelectedIds([]);
+  };
+
   const handleSendToErp = async (expenseId) => {
     if (!expenseId || isSendingErp) return;
     setIsSendingErp(true);
@@ -697,6 +711,9 @@ export default function AdminDashboard({ onLogout }) {
       }
 
       const itemResult = data.results && data.results[0] ? data.results[0] : null;
+      if (itemResult && itemResult.success === false) {
+        throw new Error(itemResult.error || 'El ERP no procesó el comprobante');
+      }
       const erpData = itemResult?.erpResult?.data;
       const alreadyProcessed = itemResult?.erpResult?.alreadyProcessed;
 
@@ -942,12 +959,17 @@ export default function AdminDashboard({ onLogout }) {
 
 
   // Partición de datos: Rendiciones de Colaboradores vs Facturas del Buzón de Proveedores
-  const rendicionExpenses = useMemo(() => {
+  const todasRendiciones = useMemo(() => {
     return expenses.filter(e => !(e.cr168_detalle || '').startsWith('[Factura Correo]'));
   }, [expenses]);
 
+  // Los gastos de tipo "Envío" tienen pestaña propia: no se mezclan con la tabla de comprobantes ni con las estadísticas
+  const rendicionExpenses = useMemo(() => {
+    return todasRendiciones.filter(e => esGastoEnvio(e) === isEnviosView);
+  }, [todasRendiciones, isEnviosView]);
+
   // Gastos de rendición que parecen el mismo comprobante (mismo RUC y número, tolerando 8/B, 0/O...): id → los otros gastos
-  const duplicateIndex = useMemo(() => buildDuplicateIndex(rendicionExpenses), [rendicionExpenses]);
+  const duplicateIndex = useMemo(() => buildDuplicateIndex(todasRendiciones), [todasRendiciones]);
 
   const buzonExpenses = useMemo(() => {
     const raw = expenses.filter(e => (e.cr168_detalle || '').startsWith('[Factura Correo]'));
@@ -1213,7 +1235,12 @@ export default function AdminDashboard({ onLogout }) {
       ? Array.from(creditLinks.byInvoice.values()).filter(entry => entry.netted).length
       : 0;
 
+    const pendingDisbursementAmount = flowList
+      .filter(e => parseInt(e.cr168_estado, 10) !== 553050001)
+      .reduce((sum, e) => sum + (e.cr168_montototalincluyendoigv || 0), 0);
+
     return {
+      pendingDisbursementAmount,
       totalCount,
       totalAmount,
       totalAmountPEN,
@@ -2172,7 +2199,7 @@ export default function AdminDashboard({ onLogout }) {
   const generateExcelWorkbook = async () => {
     const ExcelJS = await import('exceljs');
     const workbook = new ExcelJS.Workbook();
-    const sheetName = isBuzonView ? 'Buzón Proveedores' : 'Reporte de Gastos';
+    const sheetName = isBuzonView ? 'Buzón Proveedores' : isEnviosView ? 'Gastos de Envío' : 'Reporte de Gastos';
     const worksheet = workbook.addWorksheet(sheetName);
 
     let rows;
@@ -2467,7 +2494,7 @@ export default function AdminDashboard({ onLogout }) {
       const url = window.URL.createObjectURL(blob);
       const anchor = document.createElement('a');
       anchor.href = url;
-      anchor.download = isBuzonView ? 'Buzon_Proveedores.xlsx' : 'Reporte_Gastos_Rindegastos.xlsx';
+      anchor.download = isBuzonView ? 'Buzon_Proveedores.xlsx' : isEnviosView ? 'Reporte_Gastos_Envios.xlsx' : 'Reporte_Gastos_Rindegastos.xlsx';
       anchor.click();
       window.URL.revokeObjectURL(url);
     } catch (err) {
@@ -3288,10 +3315,7 @@ export default function AdminDashboard({ onLogout }) {
                       role="tab"
                       aria-selected={rindegastosSubTab === 'tabla'}
                       className={`subtab-btn ${rindegastosSubTab === 'tabla' ? 'active' : ''}`}
-                      onClick={() => {
-                        setRindegastosSubTab('tabla');
-                        setSelectedIds([]);
-                      }}
+                      onClick={() => cambiarSubTabRindegastos('tabla')}
                     >
                       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                         <rect x="3" y="3" width="18" height="18" rx="2"/>
@@ -3306,10 +3330,7 @@ export default function AdminDashboard({ onLogout }) {
                       role="tab"
                       aria-selected={rindegastosSubTab === 'estadisticas'}
                       className={`subtab-btn ${rindegastosSubTab === 'estadisticas' ? 'active' : ''}`}
-                      onClick={() => {
-                        setRindegastosSubTab('estadisticas');
-                        setSelectedIds([]);
-                      }}
+                      onClick={() => cambiarSubTabRindegastos('estadisticas')}
                     >
                       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                         <line x1="18" y1="20" x2="18" y2="10"/>
@@ -3317,6 +3338,20 @@ export default function AdminDashboard({ onLogout }) {
                         <line x1="6" y1="20" x2="6" y2="14"/>
                       </svg>
                       <span>Estadísticas Financieras</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={rindegastosSubTab === 'envios'}
+                      className={`subtab-btn ${rindegastosSubTab === 'envios' ? 'active' : ''}`}
+                      onClick={() => cambiarSubTabRindegastos('envios')}
+                    >
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/>
+                        <polyline points="3.3 7 12 12 20.7 7"/>
+                        <line x1="12" y1="22" x2="12" y2="12"/>
+                      </svg>
+                      <span>Gastos Envíos</span>
                     </button>
                   </div>
 
@@ -4728,7 +4763,7 @@ export default function AdminDashboard({ onLogout }) {
                           <line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>
                         </svg>
                       </span>
-                      <span className="kpi-label">{isBuzonView ? 'Total Facturas Buzón' : 'Monto Total Registrado'}</span>
+                      <span className="kpi-label">{isBuzonView ? 'Total Facturas Buzón' : isEnviosView ? 'Monto Total en Envíos' : 'Monto Total Registrado'}</span>
                     </div>
                     {isBuzonView ? (
                       <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.6rem', flexWrap: 'wrap' }}>
@@ -4752,7 +4787,9 @@ export default function AdminDashboard({ onLogout }) {
                       <span className="kpi-sub">
                         {isBuzonView
                           ? `${stats.totalCount - stats.notasCreditoCount} facturas`
-                          : `Total de ${stats.totalCount} comprobantes`}
+                          : isEnviosView
+                            ? `Total de ${stats.totalCount} ${stats.totalCount === 1 ? 'envío' : 'envíos'}`
+                            : `Total de ${stats.totalCount} comprobantes`}
                       </span>
                     )}
                   </div>
@@ -4801,7 +4838,7 @@ export default function AdminDashboard({ onLogout }) {
                           <polyline points="20 6 9 17 4 12"/>
                         </svg>
                       </span>
-                      <span className="kpi-label">{isBuzonView ? 'Facturas Aprobadas' : 'Gastos Aprobados'}</span>
+                      <span className="kpi-label">{isBuzonView ? 'Facturas Aprobadas' : isEnviosView ? 'Envíos Aprobados' : 'Gastos Aprobados'}</span>
                     </div>
                     <span className="kpi-value">{stats.approvedCount}</span>
                     <span className="kpi-sub">{stats.pendingApprovalCount} pendientes de aprobación</span>
@@ -4813,7 +4850,7 @@ export default function AdminDashboard({ onLogout }) {
                           <rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/>
                         </svg>
                       </span>
-                      <span className="kpi-label">{isBuzonView ? 'Facturas Desembolsadas' : 'Gastos Desembolsados'}</span>
+                      <span className="kpi-label">{isBuzonView ? 'Facturas Desembolsadas' : isEnviosView ? 'Envíos Reembolsados' : 'Gastos Desembolsados'}</span>
                     </div>
                     <span className="kpi-value">{stats.disbursedCount}</span>
                     <span className="kpi-sub">Con voucher de pago cargado</span>
@@ -4825,10 +4862,14 @@ export default function AdminDashboard({ onLogout }) {
                           <circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>
                         </svg>
                       </span>
-                      <span className="kpi-label">{isBuzonView ? 'Facturas Pendientes' : 'Pendientes de Desembolso'}</span>
+                      <span className="kpi-label">{isBuzonView ? 'Facturas Pendientes' : isEnviosView ? 'Pendientes de Reembolso' : 'Pendientes de Desembolso'}</span>
                     </div>
                     <span className="kpi-value">{stats.pendingDisbursementCount}</span>
-                    <span className="kpi-sub">Esperando comprobante de pago</span>
+                    <span className="kpi-sub">
+                      {isEnviosView
+                        ? `S/ ${stats.pendingDisbursementAmount.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} por reembolsar`
+                        : 'Esperando comprobante de pago'}
+                    </span>
                   </div>
                 </section>
 

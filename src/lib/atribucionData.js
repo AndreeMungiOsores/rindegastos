@@ -515,7 +515,8 @@ async function cargarRindegastos() {
       if (declarado) {
         estado = 'texto_libre'; // hay un destinatario escrito a mano, pero sin vincular al maestro
         falta = ['marca'];
-      } else if (norm(tipoGasto) === 'atencion al personal') {
+      } else if (norm(tipoGasto) === 'atencion al personal' || norm(tipoGasto) === 'envio') {
+        // Los envíos llegan solo con la factura (sin doctor, clínica ni marcas): no son registros incompletos
         estado = 'sugerido_corporativo';
       } else {
         estado = 'pendiente';
