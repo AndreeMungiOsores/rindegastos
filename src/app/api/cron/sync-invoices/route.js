@@ -6,7 +6,7 @@ import { createExpense, getExpenses, uploadFileToExpense, updateExpense, deleteE
 import { extractInvoiceFromBuffer, extractInvoiceFromXml, formatProviderMetadataTag } from '../../../../lib/invoiceExtractor.js';
 import { resolveVendorFromEmail } from '../../../../lib/vendorAreaMatcher.js';
 import { tipoDeConstanciaEnPdf } from '../../../../lib/constanciaPago.js';
-import { pdfYaRegistrado, esCopiaPosterior } from '../../../../lib/buzonConcurrencia.js';
+import { pdfYaRegistrado, esCopiaPosterior, buscarMismoComprobante, sePuedeDescartarRepetido } from '../../../../lib/buzonConcurrencia.js';
 
 export async function GET() {
   return await handleInvoiceSync();
@@ -162,6 +162,21 @@ async function handleInvoiceSync() {
                     invoiceData = await extractInvoiceFromBuffer(item.pdfBuffer, item.pdfFileName);
                   }
 
+                  // Si al leerlo resulta ser un comprobante que ya estaba registrado, se descarta (solo si nadie lo trabajó)
+                  const original = invoiceData ? buscarMismoComprobante(existingExpenses, {
+                    id: existingId,
+                    numero: invoiceData.numero_comprobante,
+                    ruc: invoiceData.ruc_emisor,
+                    monto: invoiceData.total_factura,
+                    comercio: invoiceData.nombre_emisor
+                  }) : null;
+                  if (sePuedeDescartarRepetido(existingExpense, original)) {
+                    await deleteExpense(existingId);
+                    console.log(`[InvoiceCronSync] Comprobante ${invoiceData.numero_comprobante} ya existía (${original.cr168_reportedegastosid}): se descartó el repetido ${existingId}.`);
+                    skippedInvoices.push({ subject: item.subject, reason: `Mismo comprobante que otro registro (${item.pdfFileName})` });
+                    continue;
+                  }
+
                   if (invoiceData && (invoiceData.total_factura || invoiceData.nombre_emisor)) {
                     const spotTag = formatProviderMetadataTag(invoiceData);
                     const xmlSuffix = item.xmlFileName ? ` (XML: ${item.xmlFileName})` : '';
@@ -224,11 +239,12 @@ async function handleInvoiceSync() {
             continue;
           }
 
-        // Constancias de pago (detracción, transferencia): no son comprobantes. Un PDF con XML sí es comprobante.
+        // Constancias de pago y estados de cuenta: no son comprobantes. Un PDF con XML sí es comprobante.
         const constancia = item.xmlContent ? null : await tipoDeConstanciaEnPdf(item.pdfBuffer);
         if (constancia) {
-          console.log(`[InvoiceCronSync] "${item.pdfFileName}" es una constancia de ${constancia}: se ignora.`);
-          skippedInvoices.push({ subject: item.subject, reason: `Constancia de ${constancia} ignorada (${item.pdfFileName})` });
+          const queEs = constancia === 'estado_de_cuenta' ? 'un estado de cuenta' : `una constancia de ${constancia}`;
+          console.log(`[InvoiceCronSync] "${item.pdfFileName}" es ${queEs}: se ignora.`);
+          skippedInvoices.push({ subject: item.subject, reason: `Ignorado: es ${queEs} (${item.pdfFileName})` });
           continue;
         }
 
@@ -392,19 +408,13 @@ async function handleInvoiceSync() {
             finalNombre = finalMerchant;
 
             // ¿Ya hay otro registro con el mismo comprobante? Mismo número y (mismo RUC, o RUC ausente en alguno + mismo monto y proveedor)
-            const normNum = (v) => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-            const digits = (v) => String(v || '').replace(/[^0-9]/g, '');
-            const normName = (v) => String(v || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
-            if (normNum(finalNumero)) {
-              duplicateOf = existingExpenses.find(e => {
-                if (e.cr168_reportedegastosid === expenseId) return false;
-                if (normNum(e.cr168_numerodecomprobante) !== normNum(finalNumero)) return false;
-                const eRuc = digits(e.cr168_rucdelcomercio);
-                if (eRuc && finalRuc) return eRuc === digits(finalRuc);
-                const sameAmount = Math.abs(Number(e.cr168_montototalincluyendoigv || 0) - Number(invoiceData.total_factura || 0)) < 0.01;
-                return sameAmount && normName(e.cr168_nombredelcomercio) === normName(finalMerchant);
-              }) || null;
-            }
+            duplicateOf = buscarMismoComprobante(existingExpenses, {
+              id: expenseId,
+              numero: finalNumero,
+              ruc: finalRuc,
+              monto: invoiceData.total_factura,
+              comercio: finalMerchant
+            });
 
             if (!duplicateOf) {
               await updateExpense(expenseId, enrichPayload);

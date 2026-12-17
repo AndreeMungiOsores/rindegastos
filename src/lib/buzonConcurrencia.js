@@ -2,6 +2,36 @@
 // y cada una lee la lista de registros solo al empezar, así que ninguna ve lo que crea la otra. Estos controles evitan el duplicado.
 import { findExpensesByPdfName } from './dataverseClient.js';
 
+const normNum = (v) => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+const digits = (v) => String(v || '').replace(/[^0-9]/g, '');
+const normName = (v) => String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
+
+/** Otro registro con el mismo comprobante: mismo número y mismo RUC (o, si falta algún RUC, mismo monto y proveedor). */
+export function buscarMismoComprobante(registros, { id, numero, ruc, monto, comercio }) {
+  if (!normNum(numero)) return null;
+  return registros.find(e => {
+    if (e.cr168_reportedegastosid === id) return false;
+    if (normNum(e.cr168_numerodecomprobante) !== normNum(numero)) return false;
+    const eRuc = digits(e.cr168_rucdelcomercio);
+    if (eRuc && digits(ruc)) return eRuc === digits(ruc);
+    const mismoMonto = Math.abs(Number(e.cr168_montototalincluyendoigv || 0) - Number(monto || 0)) < 0.01;
+    return mismoMonto && normName(e.cr168_nombredelcomercio) === normName(comercio);
+  }) || null;
+}
+
+/**
+ * Un registro cuya lectura se completa en una pasada posterior solo se descarta si nadie lo ha trabajado
+ * (sin lectura previa, sin aprobar, sin voucher ni ID de desembolso) y el otro es más antiguo.
+ */
+export function sePuedeDescartarRepetido(registro, original) {
+  return Boolean(original)
+    && registro.cr168_ia_procesado !== true
+    && !registro.cr168_aprobado
+    && !registro.cr168_voucher_desembolso_name
+    && !registro.cr168_id_desembolso
+    && String(original.createdon || '') < String(registro.createdon || '');
+}
+
 /** ¿Alguna otra sincronización ya registró este PDF mientras esta corría? */
 export async function pdfYaRegistrado(pdfFileName) {
   try {

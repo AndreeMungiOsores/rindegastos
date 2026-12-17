@@ -1,5 +1,5 @@
-// Las constancias de pago (depósito de detracción SUNAT, transferencia bancaria) no son comprobantes:
-// el buzón de proveedores las ignora. Si se registraran, repetirían el importe de la factura que ya está cargada.
+// Las constancias de pago (depósito de detracción SUNAT, transferencia bancaria) y los estados de cuenta del proveedor
+// no son comprobantes: el buzón de proveedores los ignora. Si se registraran, repetirían facturas que ya están cargadas.
 // La detección usa el texto del PDF; una constancia escaneada (sin texto) no se reconoce.
 
 const normalizar = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/\s+/g, ' ');
@@ -9,7 +9,7 @@ const ES_COMPROBANTE = /(FACTURA|BOLETA)( DE VENTA)? ELECTRONICA|BOLETA DE VENTA
 
 /**
  * @param {string} texto - Texto del documento
- * @returns {'detraccion'|'transferencia'|null}
+ * @returns {'detraccion'|'transferencia'|'estado_de_cuenta'|null}
  */
 export function tipoDeConstanciaPago(texto) {
   const t = normalizar(texto);
@@ -20,6 +20,9 @@ export function tipoDeConstanciaPago(texto) {
 
   // Voucher bancario: número de operación + cuenta desde la que se pagó
   if (/(NUMERO|N[°º.]|CODIGO) (DE )?OPERACION/.test(t) && /CUENTA (DE )?(CARGO|ORIGEN)/.test(t)) return 'transferencia';
+
+  // Estado de cuenta / cartera del proveedor: lista facturas pendientes, no es una factura
+  if (/ESTADO DE CUENTA/.test(t) && /(SALDO|TOTAL) PENDIENTE/.test(t) && /(DIAS DE MORA|CARTERA|FECHA DE CORTE)/.test(t)) return 'estado_de_cuenta';
 
   return null;
 }
