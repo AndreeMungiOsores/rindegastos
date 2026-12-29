@@ -9,6 +9,7 @@
 > 3. ~~`Corporativo` exige elegir una empresa~~ **Reemplazado en la revisión del 24/11/2026 (punto 6)**: Corporativo ya no lleva empresa.
 > 4. Correo del usuario: se prueba `.lat` y `.pe` (ver sección 11).
 > 5. **Portal de Finanzas compatible con la 1.0.3 (23/11/2026, commit `90b5943`)**: aceptaba una empresa para `Corporativo`. Ese comportamiento queda reemplazado por el punto 6.
+> 7. **Revisión 30/11/2026 (app v1.0.7).** (a) **Se retiró el campo Descripción**: la app ya no lo pide y los consumos nuevos se guardan con `crb7e_motivo` vacío (la columna es opcional; los registros antiguos conservan su texto). (b) En `Corporativo` hay una pregunta explícita **"¿Beneficia a alguna marca? (GliSODin, SVR, EltaMD, …)"** con `No` (marcado por defecto) y `Sí`; solo con `Sí` aparecen las marcas y hay que elegir al menos una. El resultado guardado es el mismo de antes (Corporativo con 0 o más marcas). **Impacto en el portal de Finanzas: ninguno en marcas; solo que `Motivo` llega vacío en los consumos nuevos.**
 > 6. **Revisión 24/11/2026 (decisión de Adrián Murakami).** `Corporativo` **ya no lleva empresa** y puede llevar **marcas opcionales** (selección múltiple), para casos como la visita de SVR Francia: gasto corporativo, sin médico ni centro, cargado a una marca. Sin marca queda como Corporativo general. El portal de Finanzas ya está adaptado y las 5 atribuciones de Adrián pasaron a Corporativo general. Ver vista 2 y las secciones 7.3, 7.4, 8, 15 y 16.
 
 ---
@@ -24,7 +25,7 @@ Cómo funciona, en simple:
 1. Cabify registra el viaje y lo asocia a una persona (con su correo).
 2. El correo de Cabify es el mismo correo de Microsoft de la persona.
 3. Cuando esa persona abre la app, ve **sus** viajes con el estado **Pendiente por asignar**.
-4. Por cada viaje indica: **destino** (médico(s), centro médico o corporativo), **marca(s)** (obligatoria con médico o centro; opcional si es corporativo) y una **descripción corta libre** (por ejemplo: activación, congreso, entrega de muestras).
+4. Por cada viaje indica: **destino** (médico(s), centro médico o corporativo), **marca(s)** (obligatoria con médico o centro; opcional si es corporativo). *(Desde el 30/11/2026 ya no se pide descripción.)*
 5. Al guardar, el viaje pasa a la pestaña **Guardados** y queda como **Provisional**. Finanzas lo revisa y lo valida desde otro sistema (el portal), fuera de esta app.
 
 **Alcance del primer lanzamiento**
@@ -97,14 +98,14 @@ El usuario aporta las imágenes. Comportamiento esperado:
     - Chips con ✕ para quitar.
   - `Corporativo`: se oculta el buscador.
 - **Marca(s) \*** (solo para `Médico o centro`) chips seleccionables (al menos una), con la nota "Elige al menos una: sirve para repartir el costo por marca".
-- **Marca(s)** (solo para `Corporativo`, **opcional**, sin asterisco): los mismos chips de marcas que en `Médico o centro`, de **selección múltiple**. Ayuda: "Opcional: elige la marca solo si el gasto corresponde a una (por ejemplo, la visita de un proveedor). Sin marca, queda como Corporativo general." Ya **no se pide empresa**.
-- **Descripción \*** cuadro de texto libre (obligatorio, máximo 500 caracteres). Texto guía: "Ej.: activación, congreso, entrega de muestras".
+- **¿Beneficia a alguna marca? (GliSODin, SVR, EltaMD, …)** (solo para `Corporativo`, desde el 30/11/2026): selector `No` / `Sí`, con `No` marcado de entrada. Con `No` se guarda Corporativo general (sin marcas). Con `Sí` se despliegan los chips de marcas (**selección múltiple, al menos una obligatoria**). Si pasan de `Sí` a `No`, las marcas elegidas se descartan. Al editar, entra en `Sí` si el viaje tenía marcas. Ya **no se pide empresa**.
+- ~~**Descripción \***~~ **Retirada el 30/11/2026.** La app ya no muestra ni pide el campo; `crb7e_motivo` queda vacío en los consumos nuevos y se conserva en los antiguos al editarlos.
 - Botón **Guardar atribución** (habilitado solo si todo lo obligatorio está completo) y enlace **Cancelar**. Nota: "Finanzas la validará".
 
 ### Vista 3: Guardados
 - Misma cabecera y pestañas, con **Guardados** activa.
 - Desplegable de mes (por defecto el mes actual).
-- Tarjetas con fecha, ruta corta, importe, la atribución (nombres de médicos o centro, chips de marca, descripción de una línea) y la etiqueta de estado:
+- Tarjetas con fecha, ruta corta, importe, la atribución (nombres de médicos o centro, chips de marca) y la etiqueta de estado:
   - **Provisional** (ámbar) con enlace **Editar**.
   - **Validado** (verde), **sin** enlace: el usuario ya no puede cambiarlo.
 - "Guardados" = registros de `crb7e_atrconsumos` cuyo `crb7e_origenid` corresponde a un viaje del usuario (incluye los que Finanzas haya atribuido por él).
@@ -224,7 +225,7 @@ Entorno de Sistemas. Estas tablas ya existen y el portal las lee. **No modificar
 | `crb7e_importe` | Importe (S/) | **Sin IGV**: `Round(TotalPEN / 1.18, 2)`. Es referencial; el portal recalcula |
 | `crb7e_destino` | Destino | Uno de: `Médico`, `Centro médico`, `Corporativo`. La app **ya no guarda `No aplica`** (la columna lo sigue aceptando por los datos del portal) |
 | `crb7e_estado` | Estado de atribución | Siempre **`Provisional`** desde la app. `Validado` lo pone Finanzas desde el portal |
-| `crb7e_motivo` | Motivo | La **descripción libre** que escribió el usuario (máx. 500) |
+| `crb7e_motivo` | Motivo | Vacío en los consumos nuevos (la descripción libre se retiró el 30/11/2026); los registros antiguos conservan su texto |
 | `crb7e_atribuidopor` | Atribuido por | Correo del usuario (`User().Email`), máx. 100 |
 | `crb7e_fechaatribucion` | Fecha de atribución | Fecha y hora actual (UTC) |
 
@@ -281,7 +282,7 @@ Formato del JSON (una sola línea):
 4. `Médico` y `Centro médico` exigen **al menos una marca** del catálogo.
 5. `Corporativo`: sin médicos ni centro; **marcas opcionales** del catálogo (cero o más). Sin marca queda como Corporativo general. No se pide empresa.
 6. *(Retirada el 23/11/2026)* `No aplica` ya no se ofrece en la app.
-7. La descripción es obligatoria en la app (máx. 500 caracteres).
+7. *(Retirada el 30/11/2026)* La app ya no pide descripción.
 8. Estado al guardar: siempre `Provisional`. Si el registro ya está en `Validado`, **no se puede editar**.
 9. Siempre registrar quién lo hizo (correo) y dejar historial.
 
@@ -382,9 +383,9 @@ Filter(colConsumos, 'ID de origen' in AddColumns(colMisViajes, k, "CAB:" & 'ID d
 
 ```powerfx
 // Guardar habilitado solo si todo lo obligatorio está completo
-// Médico(s): al menos 1 médico y 1 marca y descripción
-// Centro médico: exactamente 1 centro y 1 marca y descripción
-// Corporativo: la descripción; las marcas son opcionales (0 o más)
+// Médico(s): al menos 1 médico y 1 marca
+// Centro médico: exactamente 1 centro y 1 marca
+// Corporativo: sin marca por defecto; si responde "Sí" a "¿Beneficia a alguna marca?", al menos 1 marca
 ```
 
 ```powerfx
@@ -447,7 +448,7 @@ Para **editar**: cargar el consumo existente, comparar el conjunto de médicos/c
 ## 15. Pruebas de aceptación
 
 1. Un viaje de prueba en Cabify, con el correo de quien prueba, aparece en **Pendientes** en menos de 30 minutos.
-2. Atribuir con 2 médicos y 1 marca: aparece en **Guardados** como Provisional, con los dos médicos y la descripción.
+2. Atribuir con 2 médicos y 1 marca: aparece en **Guardados** como Provisional, con los dos médicos.
 3. En `crb7e_atrconsumos` existe un solo registro con `crb7e_origenid = CAB:<código>`, 2 registros en destinatarios, 1 en marcas y 1 en historial (`Crear`).
 4. El mismo viaje, visto en el **portal de Finanzas** (Centro de Atribución de Costos → Consumos y pendientes), aparece como **Provisional** con el mismo destinatario y marca. Para este paso puede ayudar el usuario o quien administre el portal.
 5. Editar un Provisional: se actualiza (no se duplica) y el historial suma `Modificar`.
@@ -468,7 +469,7 @@ Para **editar**: cargar el consumo existente, comparar el conjunto de médicos/c
 |---|---|
 | Fecha de inicio (no retroactivo) | La del lanzamiento; confirmar |
 | Frecuencia del flujo | Cada 30 minutos |
-| Descripción obligatoria | Sí |
+| Descripción obligatoria | No (retirada el 30/11/2026) |
 | Marca obligatoria con médico o centro | Sí |
 | Viajes sin correo | Los atribuye Finanzas en el portal |
 | Médico que no está en el maestro | No se puede agregar desde la app: avisar a Finanzas |
