@@ -239,10 +239,10 @@ async function handleInvoiceSync() {
             continue;
           }
 
-        // Constancias de pago y estados de cuenta: no son comprobantes. Un PDF con XML sí es comprobante.
+        // Constancias de pago, estados de cuenta, avisos de llegada y documentos de embarque: no son comprobantes. Un PDF con XML sí lo es.
         const constancia = item.xmlContent ? null : await tipoDeConstanciaEnPdf(item.pdfBuffer);
         if (constancia) {
-          const queEs = constancia === 'estado_de_cuenta' ? 'un estado de cuenta' : `una constancia de ${constancia}`;
+          const queEs = { estado_de_cuenta: 'un estado de cuenta', aviso_de_llegada: 'un aviso de llegada', documento_de_embarque: 'un documento de embarque' }[constancia] || `una constancia de ${constancia}`;
           console.log(`[InvoiceCronSync] "${item.pdfFileName}" es ${queEs}: se ignora.`);
           skippedInvoices.push({ subject: item.subject, reason: `Ignorado: es ${queEs} (${item.pdfFileName})` });
           continue;

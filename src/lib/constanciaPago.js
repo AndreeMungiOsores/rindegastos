@@ -1,5 +1,6 @@
-// Las constancias de pago (depósito de detracción SUNAT, transferencia bancaria) y los estados de cuenta del proveedor
-// no son comprobantes: el buzón de proveedores los ignora. Si se registraran, repetirían facturas que ya están cargadas.
+// Las constancias de pago (depósito de detracción SUNAT, transferencia bancaria), los estados de cuenta, los avisos de
+// llegada y los documentos de embarque no son comprobantes: el buzón de proveedores los ignora. Si se registraran,
+// repetirían importes de facturas que ya están cargadas.
 // La detección usa el texto del PDF; una constancia escaneada (sin texto) no se reconoce.
 
 const normalizar = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/\s+/g, ' ');
@@ -9,7 +10,7 @@ const ES_COMPROBANTE = /(FACTURA|BOLETA)( DE VENTA)? ELECTRONICA|BOLETA DE VENTA
 
 /**
  * @param {string} texto - Texto del documento
- * @returns {'detraccion'|'transferencia'|'estado_de_cuenta'|null}
+ * @returns {'detraccion'|'transferencia'|'estado_de_cuenta'|'aviso_de_llegada'|'documento_de_embarque'|null}
  */
 export function tipoDeConstanciaPago(texto) {
   const t = normalizar(texto);
@@ -23,6 +24,12 @@ export function tipoDeConstanciaPago(texto) {
 
   // Estado de cuenta / cartera del proveedor: lista facturas pendientes, no es una factura
   if (/ESTADO DE CUENTA/.test(t) && /(SALDO|TOTAL) PENDIENTE/.test(t) && /(DIAS DE MORA|CARTERA|FECHA DE CORTE)/.test(t)) return 'estado_de_cuenta';
+
+  // Aviso de llegada del agente de carga: adelanta los gastos del embarque; las facturas llegan aparte
+  if (/(AVISO|NOTIFICACION) DE (LLEGADA|ARRIBO)/.test(t) && /(DATOS DEL EMBARQUE|GASTOS (POR|A) PAGAR|\bHBL\b|\bB\/L\b|\bAWB\b|MANIFIESTO)/.test(t)) return 'aviso_de_llegada';
+
+  // Documento de transporte (guía aérea o conocimiento de embarque): acompaña la carga, no se paga como factura
+  if (/AIR WAYBILL|BILL OF LADING/.test(t) && /SHIPPER/.test(t) && /CONSIGNEE/.test(t)) return 'documento_de_embarque';
 
   return null;
 }
