@@ -1964,7 +1964,9 @@ export default function AdminDashboard({ onLogout }) {
         throw new Error(resData?.error || resData?.details || 'Error al procesar el desembolso masivo en el servidor.');
       }
 
-      alert(`Se procesó el desembolso con éxito para ${actionableIds.length} gastos y se despachó la notificación de correo.`);
+      alert(isBuzonView
+        ? `Se procesó el desembolso con éxito para ${actionableIds.length} facturas.`
+        : `Se procesó el desembolso con éxito para ${actionableIds.length} gastos y se despachó la notificación de correo.`);
       setSelectedIds([]);
       setShowDisburseModal(false);
       setDisburseFile(null);
@@ -5003,7 +5005,7 @@ export default function AdminDashboard({ onLogout }) {
                       </span>
                       <div className="action-buttons">
                         <button className="btn btn-success" onClick={() => { setShowDisburseModal(true); setDisburseFile(null); }}>
-                          Enviar correo y marcar como desembolsado ({selectedIds.length})
+                          {isBuzonView ? 'Marcar como desembolsado' : 'Enviar correo y marcar como desembolsado'} ({selectedIds.length})
                         </button>
                         <button 
                           className="btn btn-primary" 

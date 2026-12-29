@@ -3,7 +3,7 @@ import { getExpenses, updateExpense, getExpense, uploadFileToExpense, fetchExpen
 import { tipoDeConstanciaEnPdf } from '../../../lib/constanciaPago.js';
 import { sendEmail } from '../../../lib/graphClient.js';
 import { analizarVoucher, guardarDatosDesembolso } from '../../../lib/voucherDesembolso.js';
-import { voucherEsDelGasto } from '../../../lib/voucherMatch.js';
+import { voucherEsDelGasto, esGastoBuzon } from '../../../lib/voucherMatch.js';
 import { optimizePdfBuffer } from '../../../lib/pdfOptimizer.js';
 import { getSupabaseAdmin } from '../../../lib/supabaseClient.js';
 import { normalizeExpenseChoices } from '../../../lib/dataverseChoiceResolver.js';
@@ -242,7 +242,9 @@ export async function PATCH(request) {
             })
           );
 
-          const validDetails = expensesDetails.filter(Boolean);
+          // Las facturas del buzón de proveedores no avisan por correo: no las reportó un colaborador
+          // (su "creador" es la propia aplicación y el mensaje rebotaba)
+          const validDetails = expensesDetails.filter(Boolean).filter(d => !esGastoBuzon(d));
 
           if (validDetails.length > 0) {
             const recipientEmail = validDetails[0].createdby?.internalemailaddress;
@@ -404,7 +406,8 @@ export async function PATCH(request) {
       if (isDesembolsado && (isTransition || isNewVoucher)) {
         try {
           const detail = previousExpense || await getExpense(id);
-          const recipientEmail = detail.createdby?.internalemailaddress;
+          // Buzón de proveedores: sin correo de confirmación
+          const recipientEmail = esGastoBuzon(detail) ? null : detail.createdby?.internalemailaddress;
           const vendorName = detail.cr168_vendedor || 'Colaborador';
           const commerce = detail.cr168_nombredelcomercio || 'Sin Comercio';
           const amount = detail.cr168_montototalincluyendoigv || 0;
@@ -433,7 +436,7 @@ export async function PATCH(request) {
               htmlBody,
               attachments
             });
-          } else {
+          } else if (!esGastoBuzon(detail)) {
             console.warn(`[API PATCH] El gasto ${id} no tiene un correo de creador configurado.`);
           }
         } catch (emailErr) {
