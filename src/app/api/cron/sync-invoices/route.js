@@ -11,6 +11,9 @@ import { resolveVendorFromEmail } from '../../../../lib/vendorAreaMatcher.js';
 import { tipoDeConstanciaEnPdf } from '../../../../lib/constanciaPago.js';
 import { documentoYaRegistrado, esCopiaPosterior, buscarMismoComprobante, sePuedeDescartarRepetido } from '../../../../lib/buzonConcurrencia.js';
 
+// Tipos que la lectura con IA puede reconocer y que no se registran
+const NO_SON_COMPROBANTES = { GUIA_REMISION: 'Guía de remisión', PROFORMA: 'Proforma' };
+
 export async function GET() {
   return await handleInvoiceSync();
 }
@@ -109,10 +112,10 @@ async function handleInvoiceSync() {
                     invoiceData = await extractInvoiceFromBuffer(item.pdfBuffer, item.pdfFileName);
                   }
 
-                  if (invoiceData?.tipo_documento === 'GUIA_REMISION' && existingExpense.cr168_ia_procesado !== true && !existingExpense.cr168_aprobado) {
+                  if (NO_SON_COMPROBANTES[invoiceData?.tipo_documento] && existingExpense.cr168_ia_procesado !== true && !existingExpense.cr168_aprobado) {
                     await deleteExpense(existingId);
-                    await recordarIgnorado(item.pdfHuella, 'guia_de_remision');
-                    skippedInvoices.push({ subject: item.subject, reason: `Guía de remisión ignorada (${item.pdfFileName})` });
+                    await recordarIgnorado(item.pdfHuella, invoiceData.tipo_documento);
+                    skippedInvoices.push({ subject: item.subject, reason: `${NO_SON_COMPROBANTES[invoiceData.tipo_documento]} ignorada (${item.pdfFileName})` });
                     continue;
                   }
 
@@ -204,7 +207,7 @@ async function handleInvoiceSync() {
         // Constancias de pago, estados de cuenta, avisos de llegada, guías y documentos de embarque: no son comprobantes. Un PDF con XML sí lo es.
         const constancia = item.xmlContent ? null : await tipoDeConstanciaEnPdf(item.pdfBuffer);
         if (constancia) {
-          const queEs = { estado_de_cuenta: 'un estado de cuenta', aviso_de_llegada: 'un aviso de llegada', documento_de_embarque: 'un documento de embarque', guia_de_remision: 'una guía de remisión' }[constancia] || `una constancia de ${constancia}`;
+          const queEs = { estado_de_cuenta: 'un estado de cuenta', aviso_de_llegada: 'un aviso de llegada', documento_de_embarque: 'un documento de embarque', guia_de_remision: 'una guía de remisión', proforma: 'una proforma' }[constancia] || `una constancia de ${constancia}`;
           console.log(`[InvoiceCronSync] "${item.pdfFileName}" es ${queEs}: se ignora.`);
           skippedInvoices.push({ subject: item.subject, reason: `Ignorado: es ${queEs} (${item.pdfFileName})` });
           continue;
@@ -217,9 +220,9 @@ async function handleInvoiceSync() {
             console.warn(`[InvoiceCronSync] No se pudo leer el escaneo "${item.pdfFileName}":`, err.message);
             return null;
           });
-          if (lecturaPrevia?.tipo_documento === 'GUIA_REMISION') {
-            await recordarIgnorado(item.pdfHuella, 'guia_de_remision');
-            skippedInvoices.push({ subject: item.subject, reason: `Guía de remisión ignorada (${item.pdfFileName})` });
+          if (NO_SON_COMPROBANTES[lecturaPrevia?.tipo_documento]) {
+            await recordarIgnorado(item.pdfHuella, lecturaPrevia.tipo_documento);
+            skippedInvoices.push({ subject: item.subject, reason: `${NO_SON_COMPROBANTES[lecturaPrevia.tipo_documento]} ignorada (${item.pdfFileName})` });
             continue;
           }
         }
@@ -322,8 +325,8 @@ async function handleInvoiceSync() {
         // Si al leer el comprobante resulta ser el mismo que otro ya registrado (ej. el correo trae la factura y su recibo),
         // el registro recién creado se descarta y se conserva el que ya existía.
         let duplicateOf = null;
-        // Guía de remisión que no se reconoció por el nombre del archivo: la IA la detecta por su título y se descarta.
-        let esGuia = false;
+        // Guía o proforma que solo se reconoce al leerla con IA (PDF escaneado o con XML): se descarta.
+        let descarte = null;
 
         // Enriquecimiento automático: primero XML si existe (100% exacto), luego Kimi AI para PDF
         if (item.xmlContent || (item.pdfBuffer && item.pdfBuffer.length > 0)) {
@@ -339,9 +342,9 @@ async function handleInvoiceSync() {
               invoiceData = await extractInvoiceFromBuffer(item.pdfBuffer, item.pdfFileName);
             }
 
-            if (invoiceData?.tipo_documento === 'GUIA_REMISION') {
-              esGuia = true;
-              throw new Error('GUIA_REMISION');
+            if (NO_SON_COMPROBANTES[invoiceData?.tipo_documento]) {
+              descarte = invoiceData.tipo_documento;
+              throw new Error(descarte);
             }
 
             const spotTag = formatProviderMetadataTag(invoiceData);
@@ -399,19 +402,19 @@ async function handleInvoiceSync() {
               console.log(`[InvoiceCronSync] Factura ${expenseId} enriquecida exitosamente con Kimi AI/XML.`);
             }
           } catch (aiErr) {
-            if (!esGuia) console.warn(`[InvoiceCronSync] No se pudo auto-enriquecer con Kimi AI (se mantiene registro base):`, aiErr.message);
+            if (!descarte) console.warn(`[InvoiceCronSync] No se pudo auto-enriquecer con Kimi AI (se mantiene registro base):`, aiErr.message);
           }
         }
 
-        if (esGuia) {
+        if (descarte) {
           try {
             await deleteExpense(expenseId);
-            await recordarIgnorado(item.pdfHuella, 'guia_de_remision');
-            console.log(`[InvoiceCronSync] "${item.pdfFileName}" es una guía de remisión: se ignoró y se descartó el registro ${expenseId}.`);
-            skippedInvoices.push({ subject: item.subject, reason: `Guía de remisión ignorada (${item.pdfFileName})` });
+            await recordarIgnorado(item.pdfHuella, descarte);
+            console.log(`[InvoiceCronSync] "${item.pdfFileName}" (${NO_SON_COMPROBANTES[descarte]}) no es un comprobante: se descartó el registro ${expenseId}.`);
+            skippedInvoices.push({ subject: item.subject, reason: `${NO_SON_COMPROBANTES[descarte]} ignorada (${item.pdfFileName})` });
             continue;
           } catch (delErr) {
-            console.warn(`[InvoiceCronSync] No se pudo eliminar el registro de la guía ${expenseId}:`, delErr.message);
+            console.warn(`[InvoiceCronSync] No se pudo eliminar el registro descartado ${expenseId}:`, delErr.message);
           }
         }
 

@@ -5,16 +5,29 @@
 
 const normalizar = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/\s+/g, ' ');
 
+// Proforma: el documento SE TITULA así (puede ser "Proforma Invoice"). Una factura que solo cita "según proforma N°" no lo es.
+function esProforma(t) {
+  if (/(FACTURA|BOLETA)( DE VENTA)? ELECTRONICA/.test(t)) return false;
+  const cabecera = t.slice(0, 300);
+  const titulo = /\bPRO ?-?FORMA\b/.exec(cabecera);
+  if (!titulo) return false;
+  if (/\b(SEGUN|REF|REFERENCIA|AS PER|PER|DE LA)[\s:.]*$/.test(cabecera.slice(0, titulo.index))) return false;
+  // "INVOICE" solo se admite como parte del título "PROFORMA INVOICE"
+  return !/\bINVOICE\b/.test(cabecera.replace(/PRO ?-?FORMA INVOICE/g, ''));
+}
+
 // Si el documento se titula como comprobante fiscal, nunca se trata como constancia (muchas facturas mencionan la detracción)
 const ES_COMPROBANTE = /(FACTURA|BOLETA)( DE VENTA)? ELECTRONICA|BOLETA DE VENTA|NOTA DE (CREDITO|DEBITO)|\bINVOICE\b/;
 
 /**
  * @param {string} texto - Texto del documento
- * @returns {'detraccion'|'transferencia'|'estado_de_cuenta'|'aviso_de_llegada'|'documento_de_embarque'|null}
+ * @returns {'detraccion'|'transferencia'|'estado_de_cuenta'|'aviso_de_llegada'|'documento_de_embarque'|'guia_de_remision'|'proforma'|null}
  */
 export function tipoDeConstanciaPago(texto) {
-  const t = normalizar(texto);
-  if (!t || ES_COMPROBANTE.test(t)) return null;
+  const t = normalizar(texto).trim();
+  if (!t) return null;
+  if (esProforma(t)) return 'proforma';
+  if (ES_COMPROBANTE.test(t)) return null;
 
   // Constancia de depósito de detracciones (SPOT)
   if (/CONSTANCIA DE DEPOSITO/.test(t) && /NUMERO DE CONSTANCIA/.test(t)) return 'detraccion';
