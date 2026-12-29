@@ -7,6 +7,7 @@ const nextConfig = {
       '/api/gastos': ['./node_modules/mupdf/dist/**/*'],
       '/api/cron/enrich-vouchers': ['./node_modules/mupdf/dist/**/*'],
       '/api/cron/sync-invoices': ['./node_modules/mupdf/dist/**/*'],
+      '/api/gastos/xml': ['./node_modules/mupdf/dist/**/*'],
       '/api/rindeviajes/planilla': ['./src/lib/plantillas/**/*'],
     },
   },

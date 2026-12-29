@@ -1,6 +1,6 @@
 // Dos sincronizaciones del buzón pueden correr a la vez (varias personas con el portal abierto, el botón Sincronizar, la tarea diaria)
 // y cada una lee la lista de registros solo al empezar, así que ninguna ve lo que crea la otra. Estos controles evitan el duplicado.
-import { findExpensesByPdfName } from './dataverseClient.js';
+import { findExpensesByHuella } from './dataverseClient.js';
 
 const normNum = (v) => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 const digits = (v) => String(v || '').replace(/[^0-9]/g, '');
@@ -33,9 +33,9 @@ export function sePuedeDescartarRepetido(registro, original) {
 }
 
 /** ¿Alguna otra sincronización ya registró este PDF mientras esta corría? */
-export async function pdfYaRegistrado(pdfFileName) {
+export async function documentoYaRegistrado(huella) {
   try {
-    return (await findExpensesByPdfName(pdfFileName)).length > 0;
+    return (await findExpensesByHuella(huella)).length > 0;
   } catch (error) {
     console.warn('[BuzonConcurrencia] No se pudo consultar si el PDF ya existía:', error.message);
     return false;
@@ -43,13 +43,13 @@ export async function pdfYaRegistrado(pdfFileName) {
 }
 
 /**
- * Se llama justo después de crear un registro. Si otra sincronización creó antes uno con el mismo PDF, este es la copia sobrante.
+ * Se llama justo después de crear un registro. Si otra sincronización creó antes uno con el mismo archivo (misma huella), este es la copia sobrante.
  * Gana el más antiguo (a igual hora, el de menor ID), así dos ejecuciones simultáneas llegan siempre a la misma conclusión.
  * @returns {Promise<{esCopia: boolean, originalId: string|null}>}
  */
-export async function esCopiaPosterior(expenseId, pdfFileName) {
+export async function esCopiaPosterior(expenseId, huella) {
   try {
-    const registros = await findExpensesByPdfName(pdfFileName);
+    const registros = await findExpensesByHuella(huella);
     const mio = registros.find(r => r.id === expenseId);
     if (!mio) return { esCopia: false, originalId: null }; // no se puede comparar: se deja seguir
     const anterior = registros

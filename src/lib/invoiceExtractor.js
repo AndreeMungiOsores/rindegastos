@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { detectDocumentKind } from './providerMetadata.js';
+import { tipoDeArchivo } from './documentoContenido.js';
 
 const KIMI_BASE_URL = 'https://api.moonshot.ai/v1';
 const KIMI_MODEL = process.env.KIMI_MODEL || 'kimi-k3';
@@ -227,9 +228,10 @@ export function normalizeInvoiceData(raw) {
  * @returns {Promise<Object>}
  */
 export async function extractInvoiceFromBuffer(fileBuffer, filename = 'factura.pdf') {
-  const ext = (filename.split('.').pop() || '').toLowerCase();
+  // El formato se decide por los bytes del archivo, no por la extensión
+  const ext = tipoDeArchivo(fileBuffer);
   const isPdf = ext === 'pdf';
-  const isImage = ['png', 'jpg', 'jpeg', 'webp'].includes(ext);
+  const isImage = ['png', 'jpg', 'webp'].includes(ext);
 
   if (!isPdf && !isImage) {
     throw new Error(`Formato de archivo no soportado para análisis documental: ${ext}`);

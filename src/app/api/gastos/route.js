@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getExpenses, updateExpense, getExpense, uploadFileToExpense, fetchExpenseBinary } from '../../../lib/dataverseClient.js';
+import { tipoDeConstanciaEnPdf } from '../../../lib/constanciaPago.js';
 import { sendEmail } from '../../../lib/graphClient.js';
 import { analizarVoucher, guardarDatosDesembolso } from '../../../lib/voucherDesembolso.js';
 import { voucherEsDelGasto } from '../../../lib/voucherMatch.js';
@@ -48,15 +49,12 @@ async function uploadVoucherSafely(expenseId, voucherBuffer, voucherName, knownE
     );
 
     if (isBuzon && exp) {
-      const prevVoucherName = (exp.cr168_voucher_desembolso_name || '').toLowerCase();
-      const isBankVoucher = /bbva|bcp|interbank|scotiabank|operaci[oó]n|transferencia|voucher|constancia|consulta_de_operaciones|pago/i.test(prevVoucherName);
-      const isAlreadyDisbursed = parseInt(exp.cr168_estado, 10) === 553050001;
-      
       // Si cr168_voucher_desembolso tiene la factura PDF y cr168_voucher_propina no tiene la factura aún:
-      if (exp.cr168_voucher_desembolso && !exp.cr168_voucher_propina_name && (!isBankVoucher || !isAlreadyDisbursed)) {
-        console.log(`[uploadVoucherSafely] Resguardando factura previa ${exp.cr168_voucher_desembolso_name} en cr168_voucher_propina...`);
+      if (exp.cr168_voucher_desembolso && !exp.cr168_voucher_propina_name) {
         const invoiceBuffer = await fetchExpenseBinary(expenseId, 'cr168_voucher_desembolso');
-        if (invoiceBuffer && invoiceBuffer.length > 0) {
+        // Se mira el contenido: si lo que hay es un voucher de pago no se guarda como si fuera la factura
+        if (invoiceBuffer && invoiceBuffer.length > 0 && !(await tipoDeConstanciaEnPdf(invoiceBuffer))) {
+          console.log(`[uploadVoucherSafely] Resguardando factura previa ${exp.cr168_voucher_desembolso_name} en cr168_voucher_propina...`);
           await uploadFileToExpense(expenseId, invoiceBuffer, exp.cr168_voucher_desembolso_name, 'cr168_voucher_propina');
           console.log(`[uploadVoucherSafely] Factura previa resguardada exitosamente en cr168_voucher_propina.`);
         }

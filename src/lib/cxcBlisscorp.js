@@ -31,6 +31,12 @@ async function getDriveId(http) {
   return driveId;
 }
 
+/** ¿El encabezado de la hoja (primeras filas) declara ese RUC? */
+export function tieneRuc(sheet, ruc) {
+  const filas = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: null, raw: false }).slice(0, 8);
+  return filas.some(r => r.some(c => String(c ?? '').replace(/\D/g, '') === ruc));
+}
+
 /** Fecha del Excel (texto dd/mm/aaaa, Date o serie numérica) → 'YYYY-MM-DD'. */
 function parseFecha(v) {
   if (v == null || v === '') return null;
@@ -79,7 +85,7 @@ export function parseBlisscorpSheet(sheet) {
 }
 
 /**
- * Descarga el Excel más reciente de Blisscorp de la carpeta CPC (se identifica por el RUC o "blisscorp" en el nombre).
+ * Descarga el Excel más reciente de Blisscorp de la carpeta CPC. Se identifica por el RUC que trae DENTRO de la hoja.
  * @returns {Promise<{ archivo: string, modificado: string, rows: Object[] }>}
  */
 export async function loadBlisscorpRows({ force = false } = {}) {
@@ -88,15 +94,21 @@ export async function loadBlisscorpRows({ force = false } = {}) {
   const http = await graph();
   const drive = await getDriveId(http);
   const { data } = await http.get(`/drives/${drive}/root:/${FOLDER}:/children`, { params: { $top: 200 } });
-  const candidatos = data.value
-    .filter(f => f.file && /\.xlsx?$/i.test(f.name) && (f.name.includes(RUC_BLISSCORP) || /blisscorp/i.test(f.name)))
+  const excels = data.value
+    .filter(f => f.file && /\.xlsx?$/i.test(f.name))
     .sort((a, b) => new Date(b.lastModifiedDateTime) - new Date(a.lastModifiedDateTime));
-  if (!candidatos.length) throw new Error(`No hay un Excel de Blisscorp (RUC ${RUC_BLISSCORP}) en la carpeta ${FOLDER}.`);
 
-  const archivo = candidatos[0];
-  const bin = await http.get(`/drives/${drive}/items/${archivo.id}/content`, { responseType: 'arraybuffer' });
-  const wb = XLSX.read(bin.data, { type: 'buffer' });
-  const value = { archivo: archivo.name, modificado: archivo.lastModifiedDateTime, rows: parseBlisscorpSheet(wb.Sheets[wb.SheetNames[0]]) };
+  let archivo = null;
+  let hoja = null;
+  for (const f of excels) {
+    const bin = await http.get(`/drives/${drive}/items/${f.id}/content`, { responseType: 'arraybuffer' });
+    const wb = XLSX.read(bin.data, { type: 'buffer' });
+    const primera = wb.Sheets[wb.SheetNames[0]];
+    if (tieneRuc(primera, RUC_BLISSCORP)) { archivo = f; hoja = primera; break; }
+  }
+  if (!archivo) throw new Error(`No hay en la carpeta ${FOLDER} un Excel que indique dentro el RUC ${RUC_BLISSCORP}.`);
+
+  const value = { archivo: archivo.name, modificado: archivo.lastModifiedDateTime, rows: parseBlisscorpSheet(hoja) };
   cache = { at: Date.now(), value };
   return value;
 }

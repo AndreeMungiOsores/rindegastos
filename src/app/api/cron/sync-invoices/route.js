@@ -3,10 +3,13 @@ export const maxDuration = 60;
 import { NextResponse } from 'next/server';
 import { fetchUnreadInvoiceEmails, markEmailAsRead } from '../../../../lib/graphMailReader.js';
 import { createExpense, getExpenses, uploadFileToExpense, updateExpense, deleteExpense } from '../../../../lib/dataverseClient.js';
+import { etiquetaHuella, facturaDelRecibo, numeroEnTexto } from '../../../../lib/documentoContenido.js';
+import { buscarRegistroDelDocumento } from '../../../../lib/registroDelDocumento.js';
+import { estaIgnorado, recordarIgnorado } from '../../../../lib/documentosIgnorados.js';
 import { extractInvoiceFromBuffer, extractInvoiceFromXml, formatProviderMetadataTag } from '../../../../lib/invoiceExtractor.js';
 import { resolveVendorFromEmail } from '../../../../lib/vendorAreaMatcher.js';
 import { tipoDeConstanciaEnPdf } from '../../../../lib/constanciaPago.js';
-import { pdfYaRegistrado, esCopiaPosterior, buscarMismoComprobante, sePuedeDescartarRepetido } from '../../../../lib/buzonConcurrencia.js';
+import { documentoYaRegistrado, esCopiaPosterior, buscarMismoComprobante, sePuedeDescartarRepetido } from '../../../../lib/buzonConcurrencia.js';
 
 export async function GET() {
   return await handleInvoiceSync();
@@ -24,30 +27,16 @@ async function handleInvoiceSync() {
     // 1. Obtener gastos existentes en Dataverse para evitar duplicar facturas ya registradas
     const existingExpenses = await getExpenses();
     
-    // Normalizar nombres de archivos para comparar
-    const safeFileName = (name) => (name || '')
-      .normalize("NFD")
-      .replace(/[\u0300-\u036f]/g, "")
-      .replace(/[^a-zA-Z0-9._-]/g, "_")
-      .toLowerCase()
-      .trim();
-
-    const registeredPdfs = new Set(
-      existingExpenses.map(e => safeFileName(e.cr168_voucher_desembolso_name)).filter(Boolean)
-    );
-
     // 2. Consultar correos con adjuntos .PDF desde el buzón compartido (incluyendo leídos y no leídos)
     const fetchedInvoices = await fetchUnreadInvoiceEmails({ includeRead: true });
 
-    // Proveedores como Storepoint, Sleekflow o Novascent mandan en el mismo correo "Invoice-XXX.pdf" y "Receipt-NNNN.pdf":
-    // el recibo es la constancia de pago de esa misma factura, no un comprobante aparte. Si el correo trae la factura,
-    // el recibo se ignora (no crea registro, no gasta IA y no reaparece si alguien lo borra).
-    const messagesWithInvoicePdf = new Set(
-      fetchedInvoices.filter(i => /^invoice[-_ ]/i.test(i.pdfFileName || '')).map(i => i.messageId)
-    );
-    const invoiceEmails = fetchedInvoices.filter(i =>
-      !(/^receipt[-_ ]/i.test(i.pdfFileName || '') && messagesWithInvoicePdf.has(i.messageId))
-    );
+    // Proveedores como Storepoint, Sleekflow o Novascent mandan en el mismo correo la factura y el recibo de su pago.
+    // El recibo (reconocido por su texto) se ignora si el correo trae la factura que dice pagar.
+    const invoiceEmails = fetchedInvoices.filter(i => {
+      const factura = facturaDelRecibo(i.pdfTexto);
+      return !factura || !fetchedInvoices.some(o => o !== i && o.messageId === i.messageId
+        && !facturaDelRecibo(o.pdfTexto) && numeroEnTexto(o.pdfTexto, factura));
+    });
 
     if (invoiceEmails.length === 0) {
       console.log('[InvoiceCronSync] No se encontraron facturas en PDF en el buzón.');
@@ -66,50 +55,8 @@ async function handleInvoiceSync() {
     // 3. Procesar cada factura individual e ingresarla en Dataverse asignada a Adrián Marcel Murakami Fung
     for (const item of invoiceEmails) {
       try {
-        const itemPdfName = safeFileName(item.pdfFileName);
-        const itemXmlName = safeFileName(item.xmlFileName);
-
-        // 1. Extraer identificadores fiscales SUNAT (RUC y Serie-Número) del PDF o XML
-        const sunatMatch = (item.pdfFileName || '').match(/([0-9]{11})-(?:01|03|07|08)-([a-z0-9]+-[0-9]+)/i) ||
-                           (item.xmlFileName || '').match(/([0-9]{11})-(?:01|03|07|08)-([a-z0-9]+-[0-9]+)/i);
-        const itemRuc = sunatMatch ? sunatMatch[1] : null;
-        const itemNumero = sunatMatch ? sunatMatch[2].toUpperCase().trim() : null;
-
-        // 2. Búsqueda exhaustiva multicapa de la factura en Dataverse:
-        // Evita duplicaciones aun si cr168_voucher_desembolso fue reemplazado por un voucher de desembolso bancario
-        const existingExpense = existingExpenses.find(e => {
-          // A. Coincidencia por RUC y Número de Comprobante fiscal único
-          if (itemRuc && itemNumero && e.cr168_rucdelcomercio && e.cr168_numerodecomprobante) {
-            const eRuc = String(e.cr168_rucdelcomercio).replace(/[^0-9]/g, '');
-            const eNum = String(e.cr168_numerodecomprobante).replace(/\s+/g, '').toUpperCase();
-            if (eRuc === itemRuc && eNum === itemNumero) {
-              return true;
-            }
-          }
-
-          // B. Coincidencia por nombre de archivo original en el detalle (inmutable ante reemplazo de vouchers)
-          const detalle = (e.cr168_detalle || '').toLowerCase();
-          if (itemPdfName && detalle.includes(itemPdfName)) return true;
-          if (item.pdfFileName && detalle.includes(item.pdfFileName.toLowerCase())) return true;
-          if (item.xmlFileName && detalle.includes(item.xmlFileName.toLowerCase())) return true;
-
-          // C. Coincidencia por nombre de archivo XML adjunto
-          if (itemXmlName && e.cr168_archivo_xml_name && safeFileName(e.cr168_archivo_xml_name) === itemXmlName) {
-            return true;
-          }
-
-          // D. Coincidencia por nombre en voucher_desembolso (si aún conserva la factura original)
-          if (itemPdfName && e.cr168_voucher_desembolso_name && safeFileName(e.cr168_voucher_desembolso_name) === itemPdfName) {
-            return true;
-          }
-
-          // E. Coincidencia por nombre en voucher_propina (factura PDF de buzón resguardada)
-          if (itemPdfName && e.cr168_voucher_propina_name && safeFileName(e.cr168_voucher_propina_name) === itemPdfName) {
-            return true;
-          }
-
-          return false;
-        });
+        // 1. ¿Este documento ya está registrado? Se decide por su contenido (huella, XML o texto del PDF), no por el nombre
+        const existingExpense = await buscarRegistroDelDocumento(item, existingExpenses);
 
         if (existingExpense) {
           const existingId = existingExpense.cr168_reportedegastosid;
@@ -162,6 +109,13 @@ async function handleInvoiceSync() {
                     invoiceData = await extractInvoiceFromBuffer(item.pdfBuffer, item.pdfFileName);
                   }
 
+                  if (invoiceData?.tipo_documento === 'GUIA_REMISION' && existingExpense.cr168_ia_procesado !== true && !existingExpense.cr168_aprobado) {
+                    await deleteExpense(existingId);
+                    await recordarIgnorado(item.pdfHuella, 'guia_de_remision');
+                    skippedInvoices.push({ subject: item.subject, reason: `Guía de remisión ignorada (${item.pdfFileName})` });
+                    continue;
+                  }
+
                   // Si al leerlo resulta ser un comprobante que ya estaba registrado, se descarta (solo si nadie lo trabajó)
                   const original = invoiceData ? buscarMismoComprobante(existingExpenses, {
                     id: existingId,
@@ -172,6 +126,7 @@ async function handleInvoiceSync() {
                   }) : null;
                   if (sePuedeDescartarRepetido(existingExpense, original)) {
                     await deleteExpense(existingId);
+                    await recordarIgnorado(item.pdfHuella, `mismo comprobante que ${original.cr168_reportedegastosid}`);
                     console.log(`[InvoiceCronSync] Comprobante ${invoiceData.numero_comprobante} ya existía (${original.cr168_reportedegastosid}): se descartó el repetido ${existingId}.`);
                     skippedInvoices.push({ subject: item.subject, reason: `Mismo comprobante que otro registro (${item.pdfFileName})` });
                     continue;
@@ -181,7 +136,8 @@ async function handleInvoiceSync() {
                     const spotTag = formatProviderMetadataTag(invoiceData);
                     const xmlSuffix = item.xmlFileName ? ` (XML: ${item.xmlFileName})` : '';
                     const baseDetalle = `[Factura Correo] ${item.subject} (${item.pdfFileName}${xmlSuffix})`.trim();
-                    const maxBaseLen = Math.max(20, 390 - spotTag.length);
+                    const marcaH = etiquetaHuella(item.pdfHuella);
+            const maxBaseLen = Math.max(20, 390 - spotTag.length - marcaH.length);
                     const safeBaseDetalle = baseDetalle.length > maxBaseLen ? baseDetalle.substring(0, maxBaseLen) : baseDetalle;
 
                     const assignedVendor = resolveVendorFromEmail(item.senderEmail);
@@ -206,7 +162,7 @@ async function handleInvoiceSync() {
                       cr168_empresa: invoiceData.cliente_empresa || 'BLISSCORP S.A.C',
                       cr168_ia_procesado: true,
                       cr168_ia_confianza: invoiceData.confianza,
-                      cr168_detalle: `${safeBaseDetalle}${spotTag}`
+                      cr168_detalle: `${safeBaseDetalle}${spotTag}${marcaH}`
                     };
 
                     if (invoiceData.fecha_emision) {
@@ -239,13 +195,33 @@ async function handleInvoiceSync() {
             continue;
           }
 
-        // Constancias de pago, estados de cuenta, avisos de llegada y documentos de embarque: no son comprobantes. Un PDF con XML sí lo es.
+        // Guías y copias ya revisadas antes (se reconocen por el contenido del archivo)
+        if (await estaIgnorado(item.pdfHuella)) {
+          skippedInvoices.push({ subject: item.subject, reason: `Ya revisado antes y descartado (${item.pdfFileName})` });
+          continue;
+        }
+
+        // Constancias de pago, estados de cuenta, avisos de llegada, guías y documentos de embarque: no son comprobantes. Un PDF con XML sí lo es.
         const constancia = item.xmlContent ? null : await tipoDeConstanciaEnPdf(item.pdfBuffer);
         if (constancia) {
-          const queEs = { estado_de_cuenta: 'un estado de cuenta', aviso_de_llegada: 'un aviso de llegada', documento_de_embarque: 'un documento de embarque' }[constancia] || `una constancia de ${constancia}`;
+          const queEs = { estado_de_cuenta: 'un estado de cuenta', aviso_de_llegada: 'un aviso de llegada', documento_de_embarque: 'un documento de embarque', guia_de_remision: 'una guía de remisión' }[constancia] || `una constancia de ${constancia}`;
           console.log(`[InvoiceCronSync] "${item.pdfFileName}" es ${queEs}: se ignora.`);
           skippedInvoices.push({ subject: item.subject, reason: `Ignorado: es ${queEs} (${item.pdfFileName})` });
           continue;
+        }
+
+        // Un escaneo sin texto se lee con IA ANTES de crear nada: si es una guía de remisión no llega a registrarse
+        let lecturaPrevia = null;
+        if (!item.xmlContent && !item.pdfTexto) {
+          lecturaPrevia = await extractInvoiceFromBuffer(item.pdfBuffer, item.pdfFileName).catch(err => {
+            console.warn(`[InvoiceCronSync] No se pudo leer el escaneo "${item.pdfFileName}":`, err.message);
+            return null;
+          });
+          if (lecturaPrevia?.tipo_documento === 'GUIA_REMISION') {
+            await recordarIgnorado(item.pdfHuella, 'guia_de_remision');
+            skippedInvoices.push({ subject: item.subject, reason: `Guía de remisión ignorada (${item.pdfFileName})` });
+            continue;
+          }
         }
 
         console.log(`[InvoiceCronSync] Procesando factura "${item.pdfFileName}" del correo "${item.subject}" de ${item.senderName}...`);
@@ -261,7 +237,7 @@ async function handleInvoiceSync() {
         const assignedVendor = resolveVendorFromEmail(item.senderEmail);
 
         // Si otra sincronización que corre a la vez ya registró este PDF, no se crea otro
-        if (await pdfYaRegistrado(item.pdfFileName)) {
+        if (await documentoYaRegistrado(item.pdfHuella)) {
           console.log(`[InvoiceCronSync] "${item.pdfFileName}" ya fue registrado por otra sincronización en curso: se omite.`);
           skippedInvoices.push({ subject: item.subject, reason: `Ya registrado por otra sincronización (${item.pdfFileName})` });
           continue;
@@ -269,7 +245,8 @@ async function handleInvoiceSync() {
 
         // Si el asunto es muy largo se recorta el asunto, no el nombre del archivo (con él se detectan los duplicados)
         const restoDetalle = `\nArchivo: ${item.pdfFileName}${item.xmlFileName ? ` (XML: ${item.xmlFileName})` : ''}\nRemitente: ${item.senderEmail}`;
-        const safeDetalle = `${`[Factura Correo] ${item.subject}`.substring(0, Math.max(40, 380 - restoDetalle.length))}${restoDetalle}`.trim().substring(0, 380);
+        const marca = `\n${etiquetaHuella(item.pdfHuella)}`;
+        const safeDetalle = `${`[Factura Correo] ${item.subject}`.substring(0, Math.max(40, 380 - restoDetalle.length - marca.length))}${restoDetalle}`.trim().substring(0, 380 - marca.length) + marca;
 
         const newExpensePayload = {
           cr168_vendedor: assignedVendor,
@@ -292,7 +269,7 @@ async function handleInvoiceSync() {
         console.log(`[InvoiceCronSync] Gasto registrado exitosamente en Dataverse con ID: ${expenseId} (Vendedor: ${assignedVendor})`);
 
         // Dos sincronizaciones a la vez pueden crear el mismo PDF: se queda el registro más antiguo y este se descarta antes de gastar IA
-        const carrera = await esCopiaPosterior(expenseId, item.pdfFileName);
+        const carrera = await esCopiaPosterior(expenseId, item.pdfHuella);
         if (carrera.esCopia) {
           try {
             await deleteExpense(expenseId);
@@ -338,8 +315,8 @@ async function handleInvoiceSync() {
         }
 
         // Número y RUC definitivos del comprobante (los del nombre de archivo solo sirven si es un archivo SUNAT estándar)
-        let finalNumero = itemNumero;
-        let finalRuc = itemRuc;
+        let finalNumero = null;
+        let finalRuc = null;
         let finalTotal = null;
         let finalNombre = cleanMerchant;
         // Si al leer el comprobante resulta ser el mismo que otro ya registrado (ej. el correo trae la factura y su recibo),
@@ -351,7 +328,7 @@ async function handleInvoiceSync() {
         // Enriquecimiento automático: primero XML si existe (100% exacto), luego Kimi AI para PDF
         if (item.xmlContent || (item.pdfBuffer && item.pdfBuffer.length > 0)) {
           try {
-            let invoiceData = null;
+            let invoiceData = lecturaPrevia;
             if (item.xmlContent) {
               console.log(`[InvoiceCronSync] Parseando XML UBL SUNAT para "${item.xmlFileName || item.pdfFileName}"...`);
               invoiceData = extractInvoiceFromXml(item.xmlContent);
@@ -370,7 +347,8 @@ async function handleInvoiceSync() {
             const spotTag = formatProviderMetadataTag(invoiceData);
             const xmlSuffix = item.xmlFileName ? ` (XML: ${item.xmlFileName})` : '';
             const baseDetalle = `[Factura Correo] ${item.subject} (${item.pdfFileName}${xmlSuffix})`.trim();
-            const maxBaseLen = Math.max(20, 390 - spotTag.length);
+            const marcaH = etiquetaHuella(item.pdfHuella);
+            const maxBaseLen = Math.max(20, 390 - spotTag.length - marcaH.length);
             const safeBaseDetalle = baseDetalle.length > maxBaseLen ? baseDetalle.substring(0, maxBaseLen) : baseDetalle;
 
             let finalMerchant = invoiceData.nombre_emisor || cleanMerchant;
@@ -392,7 +370,7 @@ async function handleInvoiceSync() {
               cr168_empresa: invoiceData.cliente_empresa || 'BLISSCORP S.A.C',
               cr168_ia_procesado: true,
               cr168_ia_confianza: invoiceData.confianza,
-              cr168_detalle: `${safeBaseDetalle}${spotTag}`
+              cr168_detalle: `${safeBaseDetalle}${spotTag}${marcaH}`
             };
 
             if (invoiceData.fecha_emision) {
@@ -428,6 +406,7 @@ async function handleInvoiceSync() {
         if (esGuia) {
           try {
             await deleteExpense(expenseId);
+            await recordarIgnorado(item.pdfHuella, 'guia_de_remision');
             console.log(`[InvoiceCronSync] "${item.pdfFileName}" es una guía de remisión: se ignoró y se descartó el registro ${expenseId}.`);
             skippedInvoices.push({ subject: item.subject, reason: `Guía de remisión ignorada (${item.pdfFileName})` });
             continue;
@@ -439,6 +418,7 @@ async function handleInvoiceSync() {
         if (duplicateOf) {
           try {
             await deleteExpense(expenseId);
+            await recordarIgnorado(item.pdfHuella, `mismo comprobante que ${duplicateOf.cr168_reportedegastosid}`);
             console.log(`[InvoiceCronSync] Comprobante ${finalNumero} ya existía (${duplicateOf.cr168_reportedegastosid}): se descartó el duplicado ${expenseId}.`);
             await markEmailAsRead(item.messageId);
             skippedInvoices.push({
@@ -454,8 +434,7 @@ async function handleInvoiceSync() {
         // Marcar correo como leído en Microsoft Graph
         await markEmailAsRead(item.messageId);
 
-        // Agregar al set y lista local para evitar duplicados en la misma iteración
-        registeredPdfs.add(itemPdfName);
+        // Agregar a la lista local para evitar duplicados en la misma ejecución
         existingExpenses.push({
           cr168_reportedegastosid: expenseId,
           cr168_voucher_propina_name: item.pdfFileName,
@@ -465,7 +444,10 @@ async function handleInvoiceSync() {
           cr168_rucdelcomercio: finalRuc,
           cr168_montototalincluyendoigv: finalTotal,
           cr168_nombredelcomercio: finalNombre,
-          cr168_detalle: newExpensePayload.cr168_detalle
+          cr168_detalle: newExpensePayload.cr168_detalle,
+          // Sin estos datos el registro recién creado parecía pendiente de lectura y otro documento podía sobrescribirlo
+          cr168_ia_procesado: true,
+          createdon: new Date().toISOString()
         });
 
         processedInvoices.push({

@@ -6,6 +6,7 @@ import path from 'path';
 import { getAccessToken, invalidateCache } from '../../../../lib/tokenManager.js';
 import { getExpense, uploadFileToExpense } from '../../../../lib/dataverseClient.js';
 import { fetchUnreadInvoiceEmails } from '../../../../lib/graphMailReader.js';
+import { extractInvoiceFromXml } from '../../../../lib/invoiceExtractor.js';
 
 const DATAVERSE_BASE_URL = 'https://org1123c726.api.crm2.dynamics.com/api/data/v9.2';
 const XML_CACHE_DIR = path.join(process.cwd(), '.cache', 'invoices', 'xml');
@@ -101,20 +102,12 @@ async function resolveXmlData(id) {
       console.log(`[XmlProxy] Buscando archivo XML en el buzón Graph para el gasto ${id}...`);
       // Ventana más amplia: busca el XML de gastos que pueden ser de hace meses
       const emails = await fetchUnreadInvoiceEmails({ includeRead: true, lookbackDays: 180 });
-      const targetPdfName = (expense.cr168_voucher_desembolso_name || '').toLowerCase().trim();
-      const detalle = (expense.cr168_detalle || '').toLowerCase();
-
-      const matchedEmail = emails.find(e => {
-        if (targetPdfName && e.pdfFileName && e.pdfFileName.toLowerCase().trim() === targetPdfName) {
-          return true;
-        }
-        if (e.pdfFileName && detalle.includes(e.pdfFileName.toLowerCase())) {
-          return true;
-        }
-        if (e.subject && detalle.includes(e.subject.toLowerCase())) {
-          return true;
-        }
-        return false;
+      const norm = (v) => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+      const ruc = String(expense.cr168_rucdelcomercio || '').replace(/\D/g, '');
+      const matchedEmail = !norm(expense.cr168_numerodecomprobante) ? null : emails.find(e => {
+        const datos = e.xmlContent ? extractInvoiceFromXml(e.xmlContent) : null;
+        if (!datos || norm(datos.numero_comprobante) !== norm(expense.cr168_numerodecomprobante)) return false;
+        return !ruc || String(datos.ruc_emisor || '').replace(/\D/g, '') === ruc;
       });
 
       if (matchedEmail && (matchedEmail.xmlBuffer || matchedEmail.xmlContent)) {

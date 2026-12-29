@@ -41,7 +41,6 @@ function isExpensePaid(item) {
   // 2. Cuenta con ID de desembolso bancario
   if (item.cr168_id_desembolso && String(item.cr168_id_desembolso).trim() !== '') return true;
 
-  const fn = (item.cr168_voucher_desembolso_name || '').toLowerCase();
   const isBuzon = (item.cr168_detalle && item.cr168_detalle.includes('[Factura Correo]')) || 
                   (item.cr168_nombrereporte && item.cr168_nombrereporte.startsWith('[Factura]'));
 
@@ -50,10 +49,9 @@ function isExpensePaid(item) {
     return true;
   }
 
-  // 4. Para facturas de buzón: si el voucher adjunto es un comprobante de transferencia bancaria
-  if (isBuzon && fn) {
-    const isBankVoucher = /bbva|bcp|interbank|scotiabank|operaci[oó]n|transferencia|voucher|constancia|consulta_de_operaciones|pago/i.test(fn);
-    if (isBankVoucher) return true;
+  // 4. Para facturas de buzón: la factura vive en voucher_propina, así que un archivo en desembolso es el voucher de pago
+  if (isBuzon && item.cr168_voucher_desembolso_name && item.cr168_voucher_propina_name) {
+    return true;
   }
 
   return false;
@@ -2064,9 +2062,7 @@ export default function AdminDashboard({ onLogout }) {
     if (exp.cr168_voucher_propina_name && (exp.cr168_voucher_desembolso || exp.cr168_voucher_desembolso_name)) {
       return true;
     }
-    const fn = (exp.cr168_voucher_desembolso_name || '').toLowerCase();
-    const isBank = /bbva|bcp|interbank|scotiabank|operaci[oó]n|transferencia|voucher|constancia|consulta_de_operaciones|pago|rend/i.test(fn);
-    return Boolean(exp.cr168_voucher_desembolso && isBank);
+    return false;
   };
 
   // Guardar cambios del modal de detalle
@@ -3036,8 +3032,6 @@ export default function AdminDashboard({ onLogout }) {
     )
   );
   const isActiveExpenseDesembolsado = Boolean(activeExpense && parseInt(activeExpense.cr168_estado, 10) === 553050001);
-  const activeVoucherFileName = (activeExpense?.cr168_voucher_desembolso_name || '').toLowerCase();
-  const isActiveBankVoucher = /bbva|bcp|interbank|scotiabank|operaci[oó]n|transferencia|voucher|constancia|consulta_de_operaciones|pago/i.test(activeVoucherFileName);
 
   // Determina si el gasto posee voucher bancario de desembolso válido
   const hasPaymentVoucher = checkHasPaymentVoucher(activeExpense);

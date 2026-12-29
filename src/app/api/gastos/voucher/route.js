@@ -3,22 +3,12 @@ import { NextResponse } from 'next/server';
 import axios from 'axios';
 import { getAccessToken, invalidateCache } from '../../../../lib/tokenManager.js';
 import { getExpense } from '../../../../lib/dataverseClient.js';
+import { tipoDeArchivo } from '../../../../lib/documentoContenido.js';
 
 const DATAVERSE_BASE_URL = 'https://org1123c726.api.crm2.dynamics.com/api/data/v9.2';
 
-function getMimeType(fileName) {
-  if (!fileName) return 'application/octet-stream';
-  const ext = fileName.split('.').pop().toLowerCase();
-  switch (ext) {
-    case 'pdf': return 'application/pdf';
-    case 'png': return 'image/png';
-    case 'jpg':
-    case 'jpeg': return 'image/jpeg';
-    case 'webp': return 'image/webp';
-    case 'gif': return 'image/gif';
-    default: return 'application/octet-stream';
-  }
-}
+// El tipo de archivo se decide por sus bytes, no por la extensión del nombre
+const MIME = { pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif' };
 
 export async function GET(request) {
   try {
@@ -49,19 +39,11 @@ export async function GET(request) {
       )
     );
 
-    const isBankVoucher = (name) => /bbva|bcp|interbank|scotiabank|operaci[oó]n|transferencia|voucher|constancia|consulta_de_operaciones|pago/i.test(name || '');
-
     if (type === 'factura' || type === 'comprobante') {
-      // Se solicita la factura emitida por el emisor/proveedor para el previsualizador
+      // Factura del proveedor: vive en voucher_propina; solo los registros antiguos la tienen en desembolso
       if (expense?.cr168_voucher_propina_name || expense?.cr168_voucher_propina) {
         targetColumn = 'cr168_voucher_propina';
         fileName = expense.cr168_voucher_propina_name || 'factura_buzon.pdf';
-      } else if (expense?.cr168_voucher_desembolso_name && !isBankVoucher(expense.cr168_voucher_desembolso_name)) {
-        targetColumn = 'cr168_voucher_desembolso';
-        fileName = expense.cr168_voucher_desembolso_name;
-      } else if (expense?.cr168_voucher_propina) {
-        targetColumn = 'cr168_voucher_propina';
-        fileName = 'factura_buzon.pdf';
       } else if (expense?.cr168_voucher_desembolso_name) {
         targetColumn = 'cr168_voucher_desembolso';
         fileName = expense.cr168_voucher_desembolso_name;
@@ -99,7 +81,6 @@ export async function GET(request) {
       }
     }
 
-    const mimeType = getMimeType(fileName);
     let token = await getAccessToken();
 
     async function fetchVoucherAttempt(accessToken, column) {
@@ -143,7 +124,7 @@ export async function GET(request) {
     return new NextResponse(response.data, {
       status: 200,
       headers: {
-        'Content-Type': mimeType,
+        'Content-Type': MIME[tipoDeArchivo(Buffer.from(response.data))] || 'application/octet-stream',
         'Content-Disposition': `inline; filename="${fileName}"`,
         'Cache-Control': 'no-store'
       }

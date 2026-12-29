@@ -25,6 +25,9 @@ export function tipoDeConstanciaPago(texto) {
   // Estado de cuenta / cartera del proveedor: lista facturas pendientes, no es una factura
   if (/ESTADO DE CUENTA/.test(t) && /(SALDO|TOTAL) PENDIENTE/.test(t) && /(DIAS DE MORA|CARTERA|FECHA DE CORTE)/.test(t)) return 'estado_de_cuenta';
 
+  // Guía de remisión con texto (las escaneadas las reconoce la lectura con IA)
+  if (/GUIA DE REMISION/.test(t) && /(REMITENTE|TRANSPORTISTA|PUNTO DE PARTIDA|MOTIVO DE(L)? TRASLADO)/.test(t)) return 'guia_de_remision';
+
   // Aviso de llegada del agente de carga: adelanta los gastos del embarque; las facturas llegan aparte
   if (/(AVISO|NOTIFICACION) DE (LLEGADA|ARRIBO)/.test(t) && /(DATOS DEL EMBARQUE|GASTOS (POR|A) PAGAR|\bHBL\b|\bB\/L\b|\bAWB\b|MANIFIESTO)/.test(t)) return 'aviso_de_llegada';
 

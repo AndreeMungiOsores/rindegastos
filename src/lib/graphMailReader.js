@@ -1,6 +1,8 @@
 import axios from 'axios';
 import { getAccessToken } from './tokenManager.js';
-import { esNombreDeGuiaRemision, esXmlDeGuiaRemision } from './guiaRemision.js';
+import { esXmlDeGuiaRemision } from './guiaRemision.js';
+import { tipoDeArchivo, huella, textoDePdf, indiceDelXmlDelPdf } from './documentoContenido.js';
+import { extractInvoiceFromXml } from './invoiceExtractor.js';
 
 const GRAPH_BASE_URL = 'https://graph.microsoft.com/v1.0';
 const DEFAULT_SHARED_MAILBOX = 'proveedores.pe@blisscorp.lat';
@@ -44,70 +46,47 @@ export async function fetchUnreadInvoiceEmails({ includeRead = true, lookbackDay
     console.log(`[GraphMailReader] Se encontraron ${messages.length} correos con adjuntos en ${targetMailbox}.`);
 
     const filteredInvoices = [];
-    const seenThreadKeys = new Set();
+    const vistos = new Set(); // huellas de PDF ya tomados: el mismo archivo reenviado no se procesa dos veces
 
     for (const msg of messages) {
       const attachments = msg.attachments || [];
       if (attachments.length === 0) continue;
 
-      // 1. Extraer archivos directos del mensaje
+      // 1. Extraer archivos del mensaje. El tipo se decide por el contenido, no por la extensión ni el nombre.
       const pdfFiles = [];
       const xmlFiles = [];
 
+      const clasificar = (name, buffer, tipo) => {
+        if (tipo === 'pdf') pdfFiles.push({ name, buffer, base64: buffer.toString('base64') });
+        else if (tipo === 'xml') {
+          const contentStr = buffer.toString('utf-8');
+          // Las guías de remisión electrónicas se reconocen por su XML (DespatchAdvice); no son gastos
+          if (!esXmlDeGuiaRemision(contentStr)) xmlFiles.push({ name, buffer, contentStr });
+        }
+      };
+
       for (const att of attachments) {
         const attName = att.name || '';
-        const lowerName = attName.toLowerCase();
-        const contentType = (att.contentType || '').toLowerCase();
         const contentBytes = att.contentBytes ? Buffer.from(att.contentBytes, 'base64') : null;
-
         if (!contentBytes) continue;
 
-        // Guías de remisión: no son gastos, se ignoran aunque vengan en el mismo correo que la factura
-        if (esNombreDeGuiaRemision(attName) || ((lowerName.endsWith('.xml') || contentType.includes('xml')) && esXmlDeGuiaRemision(attName, contentBytes.toString('utf-8')))) {
-          console.log(`[GraphMailReader] Guía de remisión ignorada: "${attName}" (correo "${msg.subject}")`);
+        const tipo = tipoDeArchivo(contentBytes);
+        if (tipo !== 'zip') {
+          clasificar(attName, contentBytes, tipo);
           continue;
         }
-
-        if (lowerName.endsWith('.pdf') || contentType.includes('pdf')) {
-          pdfFiles.push({
-            name: attName,
-            buffer: contentBytes,
-            base64: att.contentBytes
-          });
-        } else if (lowerName.endsWith('.xml') || contentType.includes('xml')) {
-          xmlFiles.push({
-            name: attName,
-            buffer: contentBytes,
-            contentStr: contentBytes.toString('utf-8')
-          });
-        } else if (lowerName.endsWith('.zip') || contentType.includes('zip') || contentType.includes('compressed')) {
-          // Descomprimir paquete ZIP (SUNAT/Proveedor)
-          try {
-            const JSZip = (await import('jszip')).default;
-            const zip = await JSZip.loadAsync(contentBytes);
-            for (const [relativePath, zipEntry] of Object.entries(zip.files)) {
-              if (zipEntry.dir) continue;
-              const entryLower = relativePath.toLowerCase();
-              if (esNombreDeGuiaRemision(relativePath.split('/').pop())) continue; // guía de remisión dentro del ZIP
-              if (entryLower.endsWith('.xml')) {
-                const entryBuffer = await zipEntry.async('nodebuffer');
-                xmlFiles.push({
-                  name: relativePath.split('/').pop() || relativePath,
-                  buffer: entryBuffer,
-                  contentStr: entryBuffer.toString('utf-8')
-                });
-              } else if (entryLower.endsWith('.pdf')) {
-                const entryBuffer = await zipEntry.async('nodebuffer');
-                pdfFiles.push({
-                  name: relativePath.split('/').pop() || relativePath,
-                  buffer: entryBuffer,
-                  base64: entryBuffer.toString('base64')
-                });
-              }
-            }
-          } catch (zipErr) {
-            console.warn(`[GraphMailReader] No se pudo descomprimir adjunto ZIP "${attName}":`, zipErr.message);
+        // Paquete ZIP (SUNAT/Proveedor). Un Excel o Word también es un ZIP: no contiene PDF ni XML de comprobante.
+        try {
+          const JSZip = (await import('jszip')).default;
+          const zip = await JSZip.loadAsync(contentBytes);
+          if (zip.files['[Content_Types].xml']) continue;
+          for (const [relativePath, zipEntry] of Object.entries(zip.files)) {
+            if (zipEntry.dir) continue;
+            const entryBuffer = await zipEntry.async('nodebuffer');
+            clasificar(relativePath.split('/').pop() || relativePath, entryBuffer, tipoDeArchivo(entryBuffer));
           }
+        } catch (zipErr) {
+          console.warn(`[GraphMailReader] No se pudo descomprimir adjunto ZIP "${attName}":`, zipErr.message);
         }
       }
 
@@ -116,63 +95,26 @@ export async function fetchUnreadInvoiceEmails({ includeRead = true, lookbackDay
         continue;
       }
 
-      // 2. Normalizar asunto para identificar el hilo de conversación
-      const normalizedSubject = (msg.subject || '')
-        .replace(/^(re|fwd|rv|fw):\s*/i, '')
-        .trim()
-        .toLowerCase();
-      const threadId = msg.conversationId || normalizedSubject;
+      // 2. Datos de cada XML (número, RUC, importe y tipo)
+      const availableXmls = xmlFiles.map(x => {
+        const datos = extractInvoiceFromXml(x.contentStr) || {};
+        const raiz = /<(?:[\w-]+:)?(Invoice|CreditNote|DebitNote|DespatchAdvice|ApplicationResponse)[\s>]/.exec(x.contentStr)?.[1] || null;
+        return { ...x, raiz, numero: datos.numero_comprobante, ruc: datos.ruc_emisor, total: datos.total_factura };
+      });
 
-      // Función auxiliar para extraer nombre base limpio (sin extensión ni prefijos de tipo)
-      const getBaseKey = (filename) => {
-        return (filename || '')
-          .toLowerCase()
-          .replace(/\.(pdf|xml|zip)$/i, '')
-          .replace(/^[0-9]{11}-(01|03|07|08)-/i, '') // Remueve prefijo RUC-Tipo SUNAT si existe
-          .replace(/[^a-z0-9_-]/gi, '')
-          .trim();
-      };
-
-      // Clave serie-número para nombres que no siguen el formato estándar de SUNAT.
-      // Ej. XML "FACTURAE001-921820600679717.XML" (serie-número + RUC pegado) y PDF "FACTURAE001-9218 - OP. LOG VARIAS.pdf".
-      const sinPrefijoTipo = (key) => key.replace(/^(factura|boleta)/, '');
-      const xmlDocKey = (filename) => {
-        const base = (filename || '').toLowerCase().replace(/\.(pdf|xml|zip)$/i, '').replace(/\s+/g, '');
-        const m = base.match(/^(.+?-\d+)((?:10|15|17|20)\d{9})$/);
-        return m ? sinPrefijoTipo(m[1]) : null;
-      };
-      const pdfDocKey = (filename) => sinPrefijoTipo((filename || '').toLowerCase().trim().split(/\s+/)[0].replace(/\.(pdf|xml|zip)$/i, ''));
-
-      // 3. Emparejamiento inteligente de cada PDF con su respectivo XML
-      const availableXmls = [...xmlFiles];
-
+      // 3. Cada PDF recibe el XML cuyo comprobante figura escrito en él (nunca por parecido de nombres)
       for (const pdf of pdfFiles) {
-        const pdfBaseKey = getBaseKey(pdf.name);
-        const threadKey = `${threadId}::${pdf.name.toLowerCase().trim()}`;
-
-        // Al estar ordenados por receivedDateTime desc, omitir si ya se procesó en este hilo
-        if (seenThreadKeys.has(threadKey)) {
-          console.log(`[GraphMailReader] Omitiendo versión anterior en el mismo hilo: "${msg.subject}" (PDF: ${pdf.name})`);
+        const h = huella(pdf.buffer);
+        // Los correos vienen del más nuevo al más antiguo: se conserva la versión más reciente
+        if (vistos.has(h)) {
+          console.log(`[GraphMailReader] Archivo repetido (mismo contenido), se omite: "${pdf.name}" en "${msg.subject}"`);
           continue;
         }
-        seenThreadKeys.add(threadKey);
+        vistos.add(h);
 
-        // Buscar XML emparejado por coincidencia de nombre base
-        let matchedXml = null;
-        const xmlIndex = availableXmls.findIndex(x => {
-          const xmlBaseKey = getBaseKey(x.name);
-          if (xmlBaseKey === pdfBaseKey || x.name.toLowerCase().includes(pdfBaseKey) || pdf.name.toLowerCase().includes(xmlBaseKey)) return true;
-          const xk = xmlDocKey(x.name);
-          return Boolean(xk) && xk === pdfDocKey(pdf.name);
-        });
-
-        if (xmlIndex !== -1) {
-          matchedXml = availableXmls[xmlIndex];
-          availableXmls.splice(xmlIndex, 1); // Consumir para que otra factura no lo duplique
-        } else if (availableXmls.length === 1 && pdfFiles.length === 1) {
-          // Si solo hay 1 PDF y 1 XML en el correo, emparejarlos directamente
-          matchedXml = availableXmls.pop();
-        }
+        const texto = await textoDePdf(pdf.buffer);
+        const xmlIndex = indiceDelXmlDelPdf(texto, availableXmls);
+        const matchedXml = xmlIndex === -1 ? null : availableXmls.splice(xmlIndex, 1)[0];
 
         filteredInvoices.push({
           messageId: msg.id,
@@ -185,6 +127,8 @@ export async function fetchUnreadInvoiceEmails({ includeRead = true, lookbackDay
           pdfFileName: pdf.name,
           pdfBuffer: pdf.buffer,
           pdfBase64: pdf.base64,
+          pdfHuella: h,
+          pdfTexto: texto,
           xmlFileName: matchedXml ? matchedXml.name : null,
           xmlContent: matchedXml ? matchedXml.contentStr : null,
           xmlBuffer: matchedXml ? matchedXml.buffer : null

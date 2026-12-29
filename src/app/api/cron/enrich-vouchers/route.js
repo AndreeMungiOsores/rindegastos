@@ -54,6 +54,7 @@ async function handleEnrichVouchers(request) {
       'cr168_vendedor',
       'cr168_montototalincluyendoigv',
       'cr168_voucher_desembolso_name',
+      'cr168_voucher_propina_name',
       'cr168_id_desembolso',
       'cr168_estado',
       'cr168_detalle',
@@ -95,22 +96,14 @@ async function handleEnrichVouchers(request) {
         return !!g.cr168_voucher_desembolso_name;
       }
 
-      const fn = (g.cr168_voucher_desembolso_name || '').toLowerCase();
       const isBuzon = (g.cr168_detalle && g.cr168_detalle.includes('[Factura Correo]')) ||
                       (g.cr168_nombrereporte && g.cr168_nombrereporte.startsWith('[Factura]'));
 
       // Para gastos de rendiciones normales de vendedores, todo archivo en voucher_desembolso es un voucher bancario
       if (!isBuzon) return true;
 
-      // Para facturas del buzón de proveedores:
-      // Procesar si está marcado como Desembolsado (553050002) o tiene nombre de comprobante bancario
-      const isDesembolsado = parseInt(g.cr168_estado, 10) === 553050002;
-      const isBankFile = /bbva|bcp|interbank|scotiabank|operaci[oó]n|transferencia|voucher|constancia|consulta_de_operaciones|pago/i.test(fn);
-      const isStrictFacturaSunat = /^[0-9]{11}-[0-9]{2}-[a-z0-9]+-[0-9]+\.pdf$/i.test(fn) ||
-                                   /^pdf-doc-[a-z0-9]+-[0-9]+/i.test(fn) ||
-                                   /^factura/i.test(fn);
-
-      return (isDesembolsado || isBankFile) && (!isStrictFacturaSunat || isBankFile);
+      // Buzón: la factura vive en voucher_propina, así que lo que haya en desembolso es un voucher (no depende del nombre)
+      return Boolean(g.cr168_voucher_propina_name) || parseInt(g.cr168_estado, 10) === 553050001;
     });
 
     if (pending.length === 0) {
